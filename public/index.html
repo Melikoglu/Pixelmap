@@ -114,7 +114,7 @@ body.menuopen #menubtn{box-shadow:0 0 6px rgba(0,0,0,.6);z-index:8}
 .grid-toggle span{display:block;width:48px;height:48px;border-radius:5px;background:#ddd;position:relative}
 .grid-toggle input:checked+span{background:#087cf0}
 .grid-toggle input:checked+span:after{content:"✓";position:absolute;inset:0;color:white;font-size:44px;font-weight:700;line-height:46px;text-align:center}
-.help-copy{max-width:700px;margin:0 auto;padding:26px 7% 48px;box-sizing:border-box;text-align:center;font-size:clamp(17px,4.1vw,24px);line-height:1.36;color:#5c5c5c;white-space:pre-wrap}.setting-row{position:relative;margin:0 6%;padding:18px 54px 18px 0;border-top:1px solid #ddd;color:#666}.setting-row .grid-setting-title{font-size:16px;line-height:1.4;margin:0 0 5px}.setting-row .grid-setting-desc{font-size:15px;line-height:1.4;color:#777}.setting-row .grid-toggle{width:30px;height:30px;top:18px}.setting-row .grid-toggle span{width:30px;height:30px}.setting-row .grid-toggle input:checked+span:after{font-size:28px;line-height:30px}.clear-chat-btn{border:1px solid #777;background:#eee;padding:8px 12px;font:500 14px Montserrat,system-ui,sans-serif;color:#222;cursor:pointer}
+.org-body{padding:12px 5% 40px;color:#666;font:500 17px/1.35 Montserrat,system-ui,sans-serif}.org-heading{text-align:center;font-size:30px;font-weight:500;margin:16px 0 24px}.org-status{text-align:center;color:#567e9d;margin:0 0 15px;font-size:15px}.org-label{display:block;font-size:18px;margin:17px 0 5px}.org-input{display:block;box-sizing:border-box;width:100%;padding:8px 11px;border:1px solid #aaa;border-radius:0;background:#fff;color:#333;font:500 17px Montserrat,system-ui,sans-serif;min-height:46px}.org-description{height:125px;resize:vertical}.org-hint{font-size:15px;line-height:1.35;color:#777;margin:6px 0 12px}.org-avatar{width:118px;height:118px;border:1px solid #888;background:#eee;color:#111;font-size:32px;display:grid;place-items:center;cursor:pointer}.org-avatar img{width:100%;height:100%;object-fit:cover}.org-check{display:flex;align-items:flex-start;gap:8px;margin:22px 0 0;font-size:17px}.org-check input{width:20px;height:20px;flex:none;margin:0}.org-error{min-height:20px;margin:10px 0;color:#b33;font-size:14px}.org-submit{display:block;width:100%;margin:8px 0 24px}.org-list-heading{font-size:21px;font-weight:500;border-top:1px solid #ddd;padding-top:18px}.org-list-item{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid #ddd}.org-list-avatar{width:42px;height:42px;object-fit:cover;background:#eee}.org-list-item b{display:block}.org-list-item small{color:#888}.help-copy{max-width:700px;margin:0 auto;padding:26px 7% 48px;box-sizing:border-box;text-align:center;font-size:clamp(17px,4.1vw,24px);line-height:1.36;color:#5c5c5c;white-space:pre-wrap}.setting-row{position:relative;margin:0 6%;padding:18px 54px 18px 0;border-top:1px solid #ddd;color:#666}.setting-row .grid-setting-title{font-size:16px;line-height:1.4;margin:0 0 5px}.setting-row .grid-setting-desc{font-size:15px;line-height:1.4;color:#777}.setting-row .grid-toggle{width:30px;height:30px;top:18px}.setting-row .grid-toggle span{width:30px;height:30px}.setting-row .grid-toggle input:checked+span:after{font-size:28px;line-height:30px}.clear-chat-btn{border:1px solid #777;background:#eee;padding:8px 12px;font:500 14px Montserrat,system-ui,sans-serif;color:#222;cursor:pointer}
 :root[data-theme="dark"] #menu,:root[data-theme="dark"] #panel,:root[data-theme="dark"] .stats-win,:root[data-theme="dark"] .chatwin,:root[data-theme="dark"] #chatwin{background:#172437!important;color:#e5e9f2!important}
 :root[data-theme="dark"] .stats-title,:root[data-theme="dark"] .ch-title,:root[data-theme="dark"] .ch-messages,:root[data-theme="dark"] #chatwin .ch-messages{background:#101b2a!important;color:#e5e9f2!important}
 :root[data-theme="dark"] .ch-message,:root[data-theme="dark"] #chatwin .ch-body,:root[data-theme="dark"] #chatwin .ch-username{color:#e5e9f2!important}
@@ -343,6 +343,24 @@ body.menuopen #menubtn{box-shadow:0 0 6px rgba(0,0,0,.6);z-index:8}
  <div class="setting-row"><div class="grid-setting-title">Tüm Sohbet Geçmişini Temizle</div><div class="grid-setting-desc">Bu cihazdaki sohbet görünümünü temizler; sunucudaki DM'ler ve diğer kullanıcıların geçmişi silinmez.</div><button class="clear-chat-btn" id="clearChatHistory">Geçmişi Temizle</button></div>
 </div>
 
+<div id="orgWin" class="stats-win" aria-hidden="true">
+ <div class="stats-head"><div class="stats-title">Örgütlerim</div><button class="stats-window" id="orgWindow" aria-label="Pencere">▣</button><button class="stats-close" id="orgClose" aria-label="Kapat">X</button></div>
+ <div class="org-body">
+  <h2 class="org-heading">Örgüt Oluştur</h2>
+  <div id="orgStatus" class="org-status">Örgüt kurmak için 200 piksel gerekir.</div>
+  <form id="orgForm">
+   <label class="org-label" for="orgName">Ad:</label><input class="org-input" id="orgName" placeholder="Name" maxlength="32" autocomplete="off"><div class="org-hint">Örgütünüzün adı (bu daha sonradan değiştirilemez) [a-z][A-Z][0-9].-_</div>
+   <label class="org-label">Avatar:</label><button type="button" id="orgAvatarBtn" class="org-avatar"><span id="orgAvatarPreview">⌁</span></button><input id="orgAvatarFile" type="file" accept="image/*" hidden><div class="org-hint">Örgütü temsil eden bir görsel</div>
+   <label class="org-label" for="orgTitle">Başlık:</label><input class="org-input" id="orgTitle" placeholder="title" maxlength="80"><div class="org-hint">Örgütünüzün başlığı</div>
+   <label class="org-label" for="orgDescription">Açıklama:</label><textarea class="org-input org-description" id="orgDescription" placeholder="Örgütünüzü açıklayan kısa bir metin girin" maxlength="500"></textarea><div class="org-hint">Örgütünün açıklaması</div>
+   <label class="org-check"><input id="orgHidden" type="checkbox"><span>Örgütü aramada gösterme</span></label><div class="org-hint">Genel aramadan veya profile bakarak başkalarının bu örgütü bulmasını engelle.</div>
+   <label class="org-check"><input id="orgOpenJoin" type="checkbox"><span>Herkesin bu örgüte katılmasına izin ver</span></label><div class="org-hint">İnsanların örgüte davet gerekmeden katılmasına izin ver.</div>
+   <div id="orgError" class="org-error" role="status"></div><button id="orgCreateBtn" class="gb org-submit" type="submit">Örgüt Oluştur</button>
+  </form>
+  <h3 class="org-list-heading">Örgütlerim</h3><div id="orgList" class="org-list"></div>
+ </div>
+</div>
+
 <div id="helpWin" class="stats-win" aria-hidden="true">
  <div class="stats-head"><div class="stats-title">Yardım</div><button class="stats-window" id="helpWindow" aria-label="Pencere">▣</button><button class="stats-close" id="helpClose" aria-label="Kapat">X</button></div>
  <div class="help-copy">Diğer oyuncularla beraber büyük bir Dünya haritasında renkli pikseller atın! Ana tuvalimiz devasa bir dünya haritası, istediğiniz yere piksel atabilirsiniz ancak piksel atarken tuvalin bekleme süresini beklemeniz gerekir. Ekranın sol üstündeki "Tuval Seçimi" menüsünden tuvallerin bekleme sürelerine ve gereksinimlerine göz atabilirsiniz. Bazı tuvallerde piksellerin önceden dokunulmuş olup olmamasına göre farklı bekleme süreleri tanımlıdır. Örneğin 4s/7s dokunulmamış piksellere 4 saniye, dokunulmuşlara ise 7 saniye demektir. Tuvale uzaktan bakarken görüntünün güncellenmesi zaman alabilir. Küresel görünüm ise günde en az bir kere güncellenir. İyi eğlenceler!</div>
@@ -473,10 +491,10 @@ function upd(x,y){
 let liveSocket=null,liveSocketTok="",liveRetry=1000,liveConnected=false,liveBeat=0,liveLast=Date.now(),flushT=0,pixelNetworkBlocked=false;
 let activityMarks=[];
 const liveOut=new Map(); // sunucudan onay (ack) gelmemiş piksellerim
-function flushOut(){clearTimeout(flushT);let n=0,rest=false;const now=Date.now();for(const p of liveOut.values()){if(now-p.t<8000)continue;if(n>=15){rest=true;break}if(!liveSend(p))return;p.t=now;n++}if(rest)flushT=setTimeout(flushOut,3200)}
+function flushOut(){clearTimeout(flushT);let n=0,rest=false;const now=Date.now();for(const p of liveOut.values()){if(now-p.t<8000)continue;if(n>=15){rest=true;break}if(!liveSend({type:"pixel",x:p.x,y:p.y,color:p.color}))return;p.t=now;n++}if(rest)flushT=setTimeout(flushOut,3200)}
 function liveRename(){if(liveSocket&&liveSocketTok!==getTok()){const s=liveSocket;liveSocket=null;liveConnected=false;try{s.close()}catch(e){}liveRetry=1000;connectLive()}}
 setInterval(liveRename,1000);
-function livePixel(p){liveRename();p.t=0;liveOut.set(p.x+","+p.y,p);if(liveOut.size>4000)liveOut.delete(liveOut.keys().next().value);flushOut()}
+function livePixel(p){liveRename();p.t=0;const k=p.x+","+p.y,prior=liveOut.get(k);if(prior){p.previousPixel=prior.previousPixel;p.hadPlaced=prior.hadPlaced;p.previousPlaced=prior.previousPlaced}liveOut.set(k,p);if(liveOut.size>4000)liveOut.delete(liveOut.keys().next().value);flushOut()}
 function liveSend(payload){try{if(liveSocket&&liveSocket.readyState===WebSocket.OPEN){liveSocket.send(JSON.stringify(payload));return true}}catch(e){}return false}
 window.pixelLiveSend=liveSend;
 function liveUsername(){try{const k=localStorage.getItem("pixtr:ses:v1"),a=JSON.parse(localStorage.getItem("pixtr:acc:v1")||"{}");return (k&&a[k]&&a[k].name)||"Misafir"}catch(e){return "Misafir"}}
@@ -499,13 +517,13 @@ function connectLive(){
       if(Array.isArray(m.dms))window.dispatchEvent(new CustomEvent("pixel-chat-dms",{detail:m.dms}));
     }else if(m.type==="online"){setOnline(m.count)}else if(m.type==="pixel"){const q=m.pixel;if(q){applyLivePixel(q.x,q.y,q.color);if(localStorage.getItem("pixtr:showActivity")==="1"&&String(q.user||"").toLowerCase()!==liveUsername().toLowerCase()){activityMarks.push({x:q.x,y:q.y,at:Date.now()});if(activityMarks.length>100)activityMarks.shift();req();setTimeout(req,2250)}const o=liveOut.get(q.x+","+q.y);if(o&&o.color===q.color)liveOut.delete(q.x+","+q.y)}}
     else if(m.type==="chat"&&m.message)window.dispatchEvent(new CustomEvent("pixel-chat-message",{detail:m.message}));
-    else if(m.type==="ip-limit"){pixelNetworkBlocked=!m.allowed;if(pixelNetworkBlocked){liveOut.clear();say(m.message||"Bu ağdan başka bir cihaz piksel atıyor.",3500)}}
+    else if(m.type==="ip-limit"){pixelNetworkBlocked=!m.allowed;if(pixelNetworkBlocked){for(const p of liveOut.values()){const i=p.y*W+p.x;lv[0][i]=Number.isInteger(p.previousPixel)?p.previousPixel:lv[0][i];upd(p.x,p.y);if(p.hadPlaced)placed.set(i,p.previousPlaced);else placed.delete(i)}liveOut.clear();mapRev++;rasterKey="";save();req();say(m.message||"IP kısıtlaması: bu ağdan başka bir cihaz piksel atıyor.",3500)}}
     else if(m.type==="chat-error"&&m.error)say(m.error,2400);
   });
   ws.addEventListener("close",()=>{if(liveSocket!==ws)return;liveConnected=false;clearInterval(liveBeat);setTimeout(connectLive,liveRetry);liveRetry=Math.min(15000,Math.round(liveRetry*1.7))});
   ws.addEventListener("error",()=>{try{ws.close()}catch(e){}});
 }
-function place(x,y,c,fromServer=false){if(!fromServer&&localStorage.getItem("pixtr:muteSounds")!=="1"){try{const A=window.AudioContext||window.webkitAudioContext;if(A){const ac=new A(),o=ac.createOscillator(),g=ac.createGain();o.type="square";o.frequency.value=560;g.gain.setValueAtTime(.0001,ac.currentTime);g.gain.exponentialRampToValueAtTime(.025,ac.currentTime+.008);g.gain.exponentialRampToValueAtTime(.0001,ac.currentTime+.07);o.connect(g);g.connect(ac.destination);o.start();o.stop(ac.currentTime+.075);o.onended=()=>ac.close()}}catch(e){}}const i=y*W+x;mapRev++;lv[0][i]=3+c;upd(x,y);placed.set(i,c);clearTimeout(saveT);saveT=setTimeout(save,400);req();if(!fromServer)livePixel({type:"pixel",x,y,color:c,user:liveUsername()})}
+function place(x,y,c,fromServer=false){if(!fromServer&&localStorage.getItem("pixtr:muteSounds")!=="1"){try{const A=window.AudioContext||window.webkitAudioContext;if(A){const ac=new A(),o=ac.createOscillator(),g=ac.createGain();o.type="square";o.frequency.value=560;g.gain.setValueAtTime(.0001,ac.currentTime);g.gain.exponentialRampToValueAtTime(.025,ac.currentTime+.008);g.gain.exponentialRampToValueAtTime(.0001,ac.currentTime+.07);o.connect(g);g.connect(ac.destination);o.start();o.stop(ac.currentTime+.075);o.onended=()=>ac.close()}}catch(e){}}const i=y*W+x,previousPixel=lv[0][i],hadPlaced=placed.has(i),previousPlaced=placed.get(i);mapRev++;lv[0][i]=3+c;upd(x,y);placed.set(i,c);clearTimeout(saveT);saveT=setTimeout(save,400);req();if(!fromServer)livePixel({type:"pixel",x,y,color:c,user:liveUsername(),previousPixel,hadPlaced,previousPlaced})}
 function save(){try{localStorage.setItem(KEY,JSON.stringify([...placed]))}catch(e){}}
 function restore(){try{const a=JSON.parse(localStorage.getItem(KEY)||"[]");if(a.length)mapRev++;for(const [i,c] of a){if(!COLORS[c]||i<0||i>=W*H)continue;placed.set(i,c);lv[0][i]=3+c;upd(i%W,Math.floor(i/W))}}catch(e){}}
 function canPlace(){
@@ -601,7 +619,7 @@ const MENU=[
 ["hist","Geçmiş Görünümü",null],
 ["shot","Ekran Görüntüsü Al",msg("Ekran görüntüsü yakında")],
 "-",
-["user","Kullanıcı Alanı",[["user","Profil",()=>{closeMenu();openUser()}],["axe","Örgütlerim",msg("Örgütler için sunucu gerekir")]]],
+["user","Kullanıcı Alanı",[["user","Profil",()=>{closeMenu();openUser()}],["axe","Örgütlerim",()=>{closeMenu();window.openOrganizations&&window.openOrganizations()}]]],
 ["search","Ara",()=>{closeMenu();openSearch()}],
 ["tpl","Şablonlar",()=>{closeMenu();window.openTpl&&window.openTpl()}],
 ["stat","İstatistikler",()=>{closeMenu();openStats("today")}],
@@ -1333,6 +1351,22 @@ try{
  window.openTpl=()=>{sync();renderLink();renderList();win.classList.add('open');win.classList.remove('windowed');win.setAttribute('aria-hidden','false')};
  $('tplClose').addEventListener('click',()=>{win.classList.remove('open');win.setAttribute('aria-hidden','true')});
  sync();renderLink();renderList();
+})();
+</script>
+<script>
+(()=>{
+ const $=id=>document.getElementById(id),win=$('orgWin'),form=$('orgForm');if(!win||win.dataset.ready)return;win.dataset.ready='1';
+ let avatar='';
+ const getToken=()=>{try{return sessionStorage.getItem('pixtr:tok:v1')||localStorage.getItem('pixtr:tok:v1')||''}catch(e){return''}};
+ const api=async(path,body)=>{const token=getToken();if(!token)throw Error('Örgüt oluşturmak için önce giriş yap.');const r=await fetch(path,{method:body?'POST':'GET',headers:{authorization:'Bearer '+token,...(body?{'content-type':'application/json'}:{})},body:body?JSON.stringify(body):undefined,cache:'no-store'});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||'İstek başarısız.');return d};
+ const setError=t=>{$('orgError').textContent=t||''};
+ const renderList=items=>{const list=$('orgList');list.replaceChildren();if(!items.length){list.textContent='Henüz bir örgütün yok.';return}for(const o of items){const row=document.createElement('div');row.className='org-list-item';if(o.avatar){const im=document.createElement('img');im.className='org-list-avatar';im.src=o.avatar;im.alt='';row.append(im)}const info=document.createElement('div'),name=document.createElement('b'),sub=document.createElement('small');name.textContent=o.name;sub.textContent=(o.title||'')+' · '+(o.role==='owner'?'Kurucu':'Üye');info.append(name,sub);row.append(info);list.append(row)}};
+ async function refresh(){try{const [orgs,me]=await Promise.all([api('/api/orgs'),api('/api/me')]);renderList(orgs.organizations||[]);const total=Number(me.account&&me.account.total)||0;$('orgStatus').textContent=total>=200?'Örgüt oluşturabilirsin · '+total+' piksel':'Örgüt kurmak için 200 piksel gerekir. Şu an: '+total+' piksel.';$('orgCreateBtn').disabled=total<200}catch(e){renderList([]);$('orgStatus').textContent='Örgütler için giriş yapmalısın.';setError(e.message)}}
+ window.openOrganizations=()=>{win.classList.add('open');win.classList.remove('windowed');win.setAttribute('aria-hidden','false');setError('');refresh()};
+ $('orgClose').addEventListener('click',()=>{win.classList.remove('open');win.setAttribute('aria-hidden','true')});$('orgWindow').addEventListener('click',()=>win.classList.toggle('windowed'));
+ $('orgAvatarBtn').addEventListener('click',()=>$('orgAvatarFile').click());
+ $('orgAvatarFile').addEventListener('change',()=>{const file=$('orgAvatarFile').files&&$('orgAvatarFile').files[0];$('orgAvatarFile').value='';if(!file)return;if(!file.type.startsWith('image/'))return setError('Bir görsel dosyası seç.');const url=URL.createObjectURL(file),im=new Image();im.onload=()=>{URL.revokeObjectURL(url);const c=document.createElement('canvas');c.width=c.height=96;const g=c.getContext('2d');g.drawImage(im,0,0,96,96);avatar=c.toDataURL('image/jpeg',.72);if(avatar.length>30000)avatar=c.toDataURL('image/jpeg',.35);if(avatar.length>30000){c.width=c.height=64;avatar=c.toDataURL('image/jpeg',.3)}$('orgAvatarPreview').innerHTML='';const pic=document.createElement('img');pic.src=avatar;pic.alt='Örgüt avatarı';$('orgAvatarPreview').append(pic);setError('')};im.onerror=()=>{URL.revokeObjectURL(url);setError('Görsel okunamadı.')};im.src=url});
+ form.addEventListener('submit',async e=>{e.preventDefault();setError('');$('orgCreateBtn').disabled=true;try{await api('/api/orgs/create',{name:$('orgName').value,title:$('orgTitle').value,description:$('orgDescription').value,avatar,hidden:$('orgHidden').checked,openJoin:$('orgOpenJoin').checked});form.reset();avatar='';$('orgAvatarPreview').textContent='⌁';await refresh();setError('Örgüt oluşturuldu.')}catch(e){setError(e.message);$('orgCreateBtn').disabled=false}});
 })();
 </script>
 </body>
