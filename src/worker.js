@@ -41,6 +41,10 @@ export class World {
       created_at INTEGER NOT NULL
     )`);
     this.sql.exec("CREATE INDEX IF NOT EXISTS chat_created ON chat(created_at)");
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS stats (
+      username TEXT PRIMARY KEY, total INTEGER NOT NULL DEFAULT 0,
+      day TEXT NOT NULL DEFAULT '', day_n INTEGER NOT NULL DEFAULT 0
+    )`);
   }
 
   async fetch(request) {
@@ -50,6 +54,12 @@ export class World {
     }
     if (url.pathname === "/api/online") {
       return Response.json({ online: this.onlineCount() });
+    }
+    if (url.pathname === "/api/stats" && request.method === "GET") {
+      const today = dayKey(Date.now());
+      const rows = this.sql.exec("SELECT username,total,day,day_n FROM stats ORDER BY total DESC LIMIT 500").toArray();
+      const players = rows.map(r => ({ name: r.username, total: r.total, today: r.day === today ? r.day_n : 0 }));
+      return new Response(JSON.stringify({ players }), { headers: { "content-type": "application/json", "cache-control": "no-store" } });
     }
     if (url.pathname === "/api/snapshot" && request.method === "GET") {
       return Response.json(this.snapshot(url.searchParams.get("user") || "Misafir"));
@@ -111,6 +121,9 @@ export class World {
       ws.serializeAttachment(attachment);
       this.sql.exec(`INSERT INTO pixels (x,y,color,username,updated_at) VALUES (?,?,?,?,?)
         ON CONFLICT(x,y) DO UPDATE SET color=excluded.color, username=excluded.username, updated_at=excluded.updated_at`, x, y, color, username, now);
+      this.sql.exec(`INSERT INTO stats (username,total,day,day_n) VALUES (?,1,?,1)
+        ON CONFLICT(username) DO UPDATE SET total=total+1,
+        day_n=CASE WHEN day=excluded.day THEN day_n+1 ELSE 1 END, day=excluded.day`, username, dayKey(now));
       this.broadcast({ type: "pixel", pixel: { x, y, color, user: username, at: now } });
       return;
     }
@@ -173,7 +186,12 @@ export class World {
   }
 }
 
+// "Bugün" Türkiye saatine (UTC+3) göre sayılır
+function dayKey(ms) {
+  return new Date(ms + 3 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
 function cleanName(value) {
   return String(value || "Misafir").replace(/[<>\u0000-\u001f]/g, "").trim().slice(0, 32) || "Misafir";
-        }
-              
+                        }
+        
