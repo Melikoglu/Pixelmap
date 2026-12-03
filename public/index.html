@@ -195,6 +195,35 @@ body.menuopen #menubtn{box-shadow:0 0 6px rgba(0,0,0,.6);z-index:8}
 .grid-toggle input:checked+span:after{font-size:28px;line-height:30px}
 .stats-win.windowed{max-height:82vh;overflow:auto}
 
+
+#chatwin{background:#f8f8f8!important}
+#chatwin .ch-messages{padding:8px 10px 8px 8px;gap:2px;background:rgba(255,255,255,.35);font-size:16px}
+#chatwin .ch-messages.notime .ch-time{display:none}
+#chatwin .ch-message{grid-template-columns:28px minmax(0,1fr) auto;column-gap:8px;padding:4px 0;min-height:44px}
+#chatwin .ch-avatar{width:28px;height:28px;border-radius:4px;background:#dde3ef;color:#8d93a1;font-size:15px}
+#chatwin .ch-userline{gap:0;min-height:22px;font-size:16px;line-height:22px}
+#chatwin .ch-uchip{display:inline-flex;align-items:center;gap:6px;background:#e9edf6;padding:0 5px 0 4px;max-width:100%;min-width:0}
+#chatwin .ch-flag{width:20px;height:14px;border:1px solid #bbb;margin:0}
+#chatwin .ch-username{background:none;padding:0;font-size:16px;max-width:190px}
+#chatwin .ch-colon{margin-left:4px;color:#666}
+#chatwin .ch-body{font-size:16px;line-height:1.3;color:#505050}
+#chatwin .ch-time{font-size:13px;color:#8a8a8a;padding-top:3px}
+.ch-gear{position:absolute;right:14px;top:calc(env(safe-area-inset-top,0px) + 46px);width:30px;height:30px;padding:0;border:0;background:transparent;color:#444;opacity:.85;z-index:3;display:grid;place-items:center}
+.ch-gear svg{width:28px;height:28px}
+#chatwin .ch-channel-pop{right:2px;bottom:28px;width:126px;padding:2px;background:#f4f4f4;border:2px solid #111}
+#chatwin .ch-public-head,#chatwin .ch-dm-head{display:flex;align-items:center;gap:5px;height:25px;padding:0 5px;background:#fff;border:2px solid #111;font:500 14px/1 Montserrat,system-ui,sans-serif;color:#111;text-align:left}
+#chatwin .ch-public-head svg,#chatwin .ch-dm-head svg{width:15px;height:15px;flex:none}
+#chatwin .ch-public-head span,#chatwin .ch-dm-head span{float:none;margin-left:auto;font-size:13px}
+#chatwin .ch-dm-head{margin-top:4px;background:linear-gradient(#e7d8c3,#f8f2e8)}
+#chatwin .ch-channel-list button{display:flex;align-items:center;gap:7px;height:30px;padding:0 4px;background:transparent;color:#222;font:700 15px/1 "Courier New",ui-monospace,monospace}
+#chatwin .ch-channel-list button i{font-style:normal;width:22px;height:22px;display:grid;place-items:center;background:#e9edf1;border:1px solid #cfd5dc;color:#9aa3ad;font-weight:500}
+#chatwin .ch-channel-list button.cur{background:#e8e8e8}
+#chatwin .ch-compose input{border-color:#888;border-radius:3px}
+#chatwin .ch-tool{width:35px!important;display:grid;place-items:center;border-radius:3px;background:#f3f3f3;padding:0}
+#chatwin .ch-send{width:26px!important;display:grid;place-items:center;border-radius:3px;background:#f3f3f3;padding:0}
+#chatwin .ch-tool svg{width:17px;height:17px}
+#chatwin .ch-send svg{width:13px;height:13px}
+#chatwin .ch-lang{width:33px!important;background:linear-gradient(#e7d8c3,#f8f2e8)!important;border:1px solid #8a8a8a!important;border-radius:3px;font:600 13px "Courier New",ui-monospace,monospace!important}
 </style>
 </head>
 <body>
@@ -213,10 +242,11 @@ body.menuopen #menubtn{box-shadow:0 0 6px rgba(0,0,0,.6);z-index:8}
 <div id="uw" class="uw"><div class="uh"><div class="ut">Kullanıcı Alanı</div><button id="uwin" class="ub" aria-label="Pencere"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="4" width="18" height="13"/><path d="M8 21l4-4 4 4"/></svg></button><button id="uclose" class="ub" aria-label="Kapat">X</button></div><div id="ubody"></div><input id="avf" type="file" accept="image/*" hidden></div>
 <div id="chatwin" class="chatwin" aria-hidden="true">
   <div class="ch-head"><div class="ch-title" id="chTitle">Sohbet - Kanal: tr</div><button class="ch-window" id="chatwindow" aria-label="Pencere"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="4" width="18" height="13"/><path d="M8 21l4-4 4 4"/></svg></button><button class="ch-close" id="chatclose" aria-label="Kapat">X</button></div>
+  <button class="ch-gear" id="chGear" aria-label="Sohbet ayarları"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg></button>
   <div class="ch-messages" id="chMessages" aria-live="polite"></div>
-  <div class="ch-channel-pop" id="chChannelPop"><button class="ch-public-head" id="chPublicToggle">☏ Public <span>▼</span></button><div class="ch-channel-list" id="chChannelList"><button data-channel="en">#　en</button><button data-channel="int">#　int</button><button data-channel="art">#　art</button><button data-channel="tr">#　tr</button></div><button class="ch-dm-head" id="chDmToggle">♟ DM <span>▶</span></button><div class="ch-dm-list" id="chDmList"></div></div>
+  <div class="ch-channel-pop" id="chChannelPop"><button class="ch-public-head" id="chPublicToggle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 4h16v12H9l-5 4z"/></svg> Public <span>▼</span></button><div class="ch-channel-list" id="chChannelList"><button data-channel="en"><i>#</i><b>en</b></button><button data-channel="int"><i>#</i><b>int</b></button><button data-channel="art"><i>#</i><b>art</b></button><button data-channel="tr"><i>#</i><b>tr</b></button></div><button class="ch-dm-head" id="chDmToggle"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg> DM <span>▶</span></button><div class="ch-dm-list" id="chDmList"></div></div>
   <div class="ch-reply" id="chReply" hidden><span id="chReplyText"></span><button id="chReplyCancel" aria-label="Yanıtı kaldır">×</button></div>
-  <div class="ch-compose"><input id="chatinput" placeholder="Burada sohbet et" autocomplete="off" maxlength="1000"><button type="button" aria-label="Resim gönder" class="ch-tool" id="chAttach">♧</button><input type="file" id="chFile" accept="image/*" hidden><button type="button" aria-label="Gönder" class="ch-send" id="chSend">▸</button><button class="ch-lang" id="chLang">tr</button></div>
+  <div class="ch-compose"><input id="chatinput" placeholder="Burada sohbet et" autocomplete="off" maxlength="1000"><button type="button" aria-label="Resim gönder" class="ch-tool" id="chAttach"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16.5 6v11.5c0 2.21-1.79 4-4 4s-4-1.79-4-4V5a2.5 2.5 0 0 1 5 0v10.5c0 .55-.45 1-1 1s-1-.45-1-1V6H10v9.5a2.5 2.5 0 0 0 5 0V5c0-2.21-1.79-4-4-4S7 2.79 7 5v12.5c0 3.04 2.46 5.5 5.5 5.5s5.5-2.46 5.5-5.5V6h-1.5z"/></svg></button><input type="file" id="chFile" accept="image/*" hidden><button type="button" aria-label="Gönder" class="ch-send" id="chSend"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4l12 8-12 8z"/></svg></button><button class="ch-lang" id="chLang">tr</button></div>
   <div class="ch-context" id="chContext"><button id="chReplyAction">↩ Yanıtla</button><button id="chDmAction">✉ DM gönder</button></div>
 </div>
 
@@ -669,21 +699,35 @@ try{
  const messages=[];
  const accountKey='pixtr:acc:v1', sessionKey='pixtr:ses:v1';
  function currentUsername(){try{const all=JSON.parse(localStorage.getItem(accountKey)||'{}');const key=localStorage.getItem(sessionKey);return key&&all[key]&&all[key].name?all[key].name:'Misafir'}catch(e){return 'Misafir'}}
- const flag='https://cdn.gs-os.com/m/klsmih/flag.png';
+ const flag='data:image/svg+xml,'+encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 20'><rect width='30' height='20' fill='#e30a17'/><circle cx='11' cy='10' r='5' fill='#fff'/><circle cx='12.5' cy='10' r='4' fill='#e30a17'/><polygon points='17.20,7.60 17.79,9.19 19.48,9.26 18.15,10.31 18.61,11.94 17.20,11.00 15.79,11.94 16.25,10.31 14.92,9.26 16.61,9.19' fill='#fff'/></svg>");
  const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const now=()=>new Date().toLocaleTimeString('tr-TR',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
- function title(){ $('chTitle').textContent=mode==='public'?'Sohbet - Kanal: '+channel:'Sohbet - DM: '+dmUser; $('chLang').textContent=channel; }
+ function title(){ $('chTitle').textContent=mode==='public'?'Sohbet - Kanal: '+channel:'Sohbet - DM: '+dmUser; $('chLang').textContent=channel; document.querySelectorAll('#chChannelList button').forEach(b=>b.classList.toggle('cur',mode==='public'&&b.dataset.channel===channel)); }
+ const NC=['#2f2f7f','#1f7a68','#2c4a9a','#6a3a8a'];
+ const ncol=u=>{let x=0;for(const c of String(u))x=(x*31+c.charCodeAt(0))|0;return NC[Math.abs(x)%NC.length]};
+ const isImg=s=>typeof s==='string'&&/^data:image\//.test(s);
+ function currentAvatar(){try{const all=JSON.parse(localStorage.getItem(accountKey)||'{}');const key=localStorage.getItem(sessionKey);return key&&all[key]&&all[key].av?all[key].av:''}catch(e){return ''}}
+ let thumbSrc='',thumbVal='';
+ function avatarThumb(cb){const a=currentAvatar();if(!a){cb('');return}if(a===thumbSrc){cb(thumbVal);return}const im=new Image();im.onload=()=>{const c=document.createElement('canvas');c.width=c.height=64;c.getContext('2d').drawImage(im,0,0,64,64);thumbSrc=a;thumbVal=c.toDataURL('image/jpeg',.8);cb(thumbVal)};im.onerror=()=>cb('');im.src=a}
  function render(){
   list.innerHTML='';
   const shown=messages.filter(m=>m.mode==='public'?mode==='public'&&m.channel===channel:mode==='dm'&&m.to===dmUser);
   shown.forEach(m=>{
    const row=document.createElement('div');row.className='ch-message';row.dataset.mid=m.id;
-   row.innerHTML='<div class="ch-avatar">'+(m.avatar?'<img src="'+m.avatar+'">':'I')+'</div><div class="ch-message-main"><div class="ch-userline"><img class="ch-flag" src="'+flag+'" alt=""><span class="ch-username">'+esc(m.user)+'</span><span class="ch-colon">:</span></div><div class="ch-body">'+(m.reply?'<small style="color:#888">↪ '+esc(m.reply)+'</small><br>':'')+esc(m.text||'')+(m.image?'<img class="ch-image" src="'+m.image+'" alt="Gönderilen resim">':'')+'</div></div><div class="ch-time">'+m.time+'</div>';
-   row.addEventListener('click',e=>{e.stopPropagation();selected=m;const r=row.getBoundingClientRect(),wr=root.getBoundingClientRect();context.style.top=Math.max(48,Math.min(r.top-wr.top+10,wr.height-105))+'px';context.style.left=Math.min(45,wr.width-140)+'px';context.classList.add('open')});list.appendChild(row);
+   const av=isImg(m.avatar)?'<img src="'+esc(m.avatar)+'" alt="">':esc((String(m.user||'?').trim()[0]||'?').toUpperCase());
+   const im=isImg(m.image)?'<img class="ch-image" src="'+esc(m.image)+'" alt="Gönderilen resim">':'';
+   row.innerHTML='<div class="ch-avatar">'+av+'</div><div class="ch-message-main"><div class="ch-userline"><span class="ch-uchip"><img class="ch-flag" src="'+flag+'" alt=""><span class="ch-username" style="color:'+ncol(m.user)+'">'+esc(m.user)+'</span></span><span class="ch-colon">:</span></div><div class="ch-body">'+(m.reply?'<small style="color:#888">↪ '+esc(m.reply)+'</small><br>':'')+esc(m.text||'')+im+'</div></div><div class="ch-time">'+esc(m.time||'')+'</div>';
+   row.addEventListener('click',e=>{e.stopPropagation();selected=m;const r=row.getBoundingClientRect(),wr=root.getBoundingClientRect();context.style.top=Math.max(48,Math.min(r.top-wr.top+10,wr.height-105))+'px';context.style.left=Math.min(45,wr.width-140)+'px';context.classList.add('open')});
+   list.appendChild(row);
   });
   list.scrollTop=list.scrollHeight;
  }
- function send(text,image){if(!text.trim()&&!image)return;const message={id:String(Date.now()+Math.random()),mode,channel,to:dmUser,user:currentUsername(),time:now(),text:text.trim(),image:image||'',reply:reply?reply.user+': '+(reply.text||'resim'):''};messages.push(message);if(window.pixelLiveSend)window.pixelLiveSend({type:'chat',message});input.value='';reply=null;$('chReply').hidden=true;render();}
+ function send(text,image){
+  if(!text.trim()&&!image)return;
+  const t=text.trim(),rp=reply?reply.user+': '+(reply.text||'resim'):'';
+  input.value='';reply=null;$('chReply').hidden=true;
+  avatarThumb(av=>{const message={id:String(Date.now()+Math.random()),mode,channel,to:dmUser,user:currentUsername(),avatar:av,time:now(),text:t,image:image||'',reply:rp};messages.push(message);if(window.pixelLiveSend)window.pixelLiveSend({type:'chat',message});render();});
+ }
  window.addEventListener('pixel-chat-message',e=>{const m=e.detail;if(!m||!m.id||messages.some(x=>String(x.id)===String(m.id)))return;messages.push(m);render();});
  $('chSend').addEventListener('click',()=>send(input.value,''));
  input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send(input.value,'')}});
@@ -700,6 +744,7 @@ try{
  $('chatbtn').addEventListener('click',()=>{title();render()});
  $('chatclose').addEventListener('click',()=>{context.classList.remove('open');$('chChannelPop').classList.remove('open')});
  title();
+ $('chGear').addEventListener('click',e=>{e.stopPropagation();list.classList.toggle('notime')});
 })();
 </script>
 
