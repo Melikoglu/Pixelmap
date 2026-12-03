@@ -22,7 +22,7 @@ body.menuopen #menubtn svg{transform:rotate(180deg)}
 #penbtn{left:calc(16px + env(safe-area-inset-left,0px));bottom:calc(100px + env(safe-area-inset-bottom,0px));padding:0}
 #penbtn.on{background:#ff9f1c}
 #usr{left:calc(16px + env(safe-area-inset-left,0px));bottom:calc(58px + env(safe-area-inset-bottom,0px));cursor:default}
-#cbtn{left:calc(16px + env(safe-area-inset-left,0px));bottom:calc(16px + env(safe-area-inset-bottom,0px));cursor:default;font-variant-numeric:tabular-nums}
+#cbtn{left:calc(16px + env(safe-area-inset-left,0px));bottom:calc(16px + env(safe-area-inset-bottom,0px));cursor:pointer;font-variant-numeric:tabular-nums}
 #chatbtn{right:calc(58px + env(safe-area-inset-right,0px));bottom:calc(16px + env(safe-area-inset-bottom,0px));padding:0}
 #pbtn{right:calc(16px + env(safe-area-inset-right,0px));bottom:calc(16px + env(safe-area-inset-bottom,0px));padding:0;background:#fff;box-shadow:2px 2px 5px rgba(0,0,0,.6)}
 #panel{position:fixed;right:calc(16px + env(safe-area-inset-right,0px));bottom:calc(60px + env(safe-area-inset-bottom,0px));display:grid;grid-auto-flow:column;grid-template-rows:repeat(15,24px);grid-auto-columns:24px;padding:3px;background:#dde2e8;border:1px solid #000;z-index:5;opacity:0;pointer-events:none;transform:translateY(8px);transition:opacity .15s,transform .15s}
@@ -350,6 +350,12 @@ const inMap=q=>q.x>=0&&q.y>=0&&q.x<W&&q.y<H;
 const toPx=p=>({x:Math.floor((p.x-ox)/scale),y:Math.floor((p.y-oy)/scale)});
 const pos=e=>{const r=cv.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top}};
 function say(t,ms){toastEl.textContent=t;toastEl.classList.add("on");clearTimeout(toastT);toastT=setTimeout(()=>toastEl.classList.remove("on"),ms||1800)}
+/* koordinata basınca "x_y" olarak panoya kopyalanır (şablon koordinat alanına yapıştırılabilir) */
+function copyText(t){
+  if(navigator.clipboard&&navigator.clipboard.writeText)return navigator.clipboard.writeText(t);
+  return new Promise((ok,no)=>{try{const a=document.createElement("textarea");a.value=t;a.style.cssText="position:fixed;opacity:0";document.body.append(a);a.select();const r=document.execCommand("copy");a.remove();r?ok():no()}catch(e){no(e)}});
+}
+cbtn.addEventListener("click",()=>{const m=cbtn.textContent.match(/-?\d+/g);if(!m||m.length<2)return;const t=m[0]+"_"+m[1];copyText(t).then(()=>say("Koordinat kopyalandı: "+t,1800),()=>say("Kopyalanamadı",1800))});
 function showCoord(q){if(!q||!inMap(q))q=toPx({x:vw/2,y:vh/2});const t="("+(Math.min(W-1,Math.max(0,q.x))-(W>>1))+", "+(Math.min(H-1,Math.max(0,q.y))-(H>>1))+")";if(cbtn.textContent!==t)cbtn.textContent=t}
 
 /* çizim: ekrandaki her piksel için haritadan en yakın pikseli okur */
