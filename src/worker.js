@@ -11,6 +11,9 @@ const POOL_COST = 3;
 const ONLINE_TTL = 90_000; // istemci 25 sn'de bir ping atar; 90 sn sessiz kalan bağlantı sayılmaz
 const ALLOWED_CHANNELS = new Set(["tr", "en", "int", "art"]);
 const CHAT_PER_MIN = 30;        // hesap başına dakikada en çok mesaj
+const CHAT_SPAM_COUNT = 5;
+const CHAT_SPAM_WINDOW = 5_000;
+const CHAT_MUTE_MS = 5 * 60_000;
 const DM_AVATAR_CHARS = 8_000;  // DM listesinde/mesajlarda taşınan en büyük profil resmi
 
 /* ---- hesap kuralları ---- */
@@ -48,6 +51,7 @@ export class World {
     this.rl = new Map();          // hız sınırı sayaçları (bellekte)
     this.queues = new WeakMap();  // soket başına mesaj sırası
     this.lastChat = new WeakMap();
+    this.chatBursts = new Map();
     this.sql.exec(`CREATE TABLE IF NOT EXISTS pixels (
       x INTEGER NOT NULL, y INTEGER NOT NULL, color INTEGER NOT NULL,
       username TEXT NOT NULL, updated_at INTEGER NOT NULL,
@@ -59,6 +63,8 @@ export class World {
       created_at INTEGER NOT NULL
     )`);
     this.sql.exec("CREATE INDEX IF NOT EXISTS chat_created ON chat(created_at)");
+    this.sql.exec("CREATE TABLE IF NOT EXISTS chat_mutes (account_id INTEGER PRIMARY KEY, muted_until INTEGER NOT NULL)");
+    this.sql.exec("DELETE FROM chat_mutes WHERE muted_until<=?", Date.now());
     // DM'ler ada değil hesap kimliğine bağlanır: ad değişse de konuşma kaybolmaz
     for (const col of ["sender_id", "recipient_id"]) {
       try { this.sql.exec(`ALTER TABLE chat ADD COLUMN ${col} INTEGER NOT NULL DEFAULT 0`); } catch { /* sütun zaten var */ }
@@ -134,9 +140,10 @@ export class World {
     const pair = new WebSocketPair();
     const client = pair[0];
     const server = pair[1];
+    const ip = request.headers.get("CF-Connecting-IP") || "";
     this.ctx.acceptWebSocket(server);
-    // Kimlik ilk "auth" mesajıyla doğrulanır; o zamana kadar bağlantı misafir sayılır ve veri almaz.
-    server.serializeAttachment({ init: false, accountId: 0, username: "", sessionHash: "", exp: 0, lastSeen: Date.now() });
+    // IP ve bağlantı zamanı yalnızca aktif soket eki içinde tutulur; ilk auth'a kadar piksel hakkı yoktur.
+    server.serializeAttachment({ init: false, accountId: 0, username: "", sessionHash: "", exp: 0, lastSeen: Date.now(), ip, connectedAt: Date.now(), pixelAllowed: true });
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -414,13 +421,15 @@ export class World {
       const found = tokenGiven ? await this.lookupSession(data.token) : null;
       att = {
         init: true, accountId: found ? found.account.id : 0, username: found ? found.account.name : "",
-        sessionHash: found ? found.hash : "", exp: found ? found.exp : 0, lastSeen: Date.now()
+        sessionHash: found ? found.hash : "", exp: found ? found.exp : 0, lastSeen: Date.now(),
+        ip: att.ip || "", connectedAt: att.connectedAt || Date.now(), pixelAllowed: true
       };
       ws.serializeAttachment(att);
       try {
         ws.send(JSON.stringify({ type: "auth", ok: !!found, invalid: tokenGiven && !found, name: att.username }));
         ws.send(JSON.stringify({ type: "snapshot", ...this.snapshot(found ? found.account : null), online: this.onlineCount() }));
       } catch { /* closed socket */ }
+      if (att.ip) this.refreshIpClaims(att.ip);
       this.broadcastOnline();
       return;
     }
@@ -434,6 +443,10 @@ export class World {
       if (!Number.isInteger(x) || !Number.isInteger(y) || !Number.isInteger(color) || x < 0 || x >= 6144 || y < 0 || y >= 5400 || color < 0 || color > 29) return;
       const acc = this.accountById(att.accountId);
       if (!acc) { this.dropSockets(s => s.accountId === att.accountId, false); return; }
+      if (att.pixelAllowed === false) {
+        try { ws.send(JSON.stringify({ type: "ip-limit", allowed: false, message: "Bu ağdan başka bir cihaz piksel atıyor. Aynı ağdan yalnızca tek cihaz piksel koyabilir." })); } catch { /* kapalı soket */ }
+        return;
+      }
       const username = acc.name;
       const now = Date.now();
       // Aynı piksel zaten bu renkteyse hak harcama; sadece göndericiye onay (ack) yolla
@@ -469,8 +482,10 @@ export class World {
   }
 
   webSocketClose(ws) {
+    const a = ws.deserializeAttachment();
     this.queues.delete(ws);
     this.lastChat.delete(ws);
+    if (a && a.ip) this.refreshIpClaims(a.ip);
     this.broadcastOnline();
   }
 
@@ -487,6 +502,11 @@ export class World {
     if (!acc) return;
     const now = Date.now();
     const key = "ch:" + acc.id;
+    const mute = this.sql.exec("SELECT muted_until FROM chat_mutes WHERE account_id=?", acc.id).toArray()[0];
+    if (mute && mute.muted_until > now) {
+      try { ws.send(JSON.stringify({ type: "chat-error", error: "Sohbet spam nedeniyle susturuldu. Kalan süre: " + Math.ceil((mute.muted_until-now)/1000) + " sn" })); } catch { /* kapalı soket */ }
+      return;
+    }
     if (this.blocked(key, CHAT_PER_MIN)) {
       try { ws.send(JSON.stringify({ type: "chat-error", error: "Çok hızlı yazıyorsun, biraz bekle" })); } catch { /* kapalı soket */ }
       return;
@@ -515,6 +535,17 @@ export class World {
         return;
       }
     }
+    const burst = (this.chatBursts.get(acc.id) || []).filter(t => now - t <= CHAT_SPAM_WINDOW);
+    burst.push(now);
+    this.chatBursts.set(acc.id, burst);
+    if (burst.length >= CHAT_SPAM_COUNT) {
+      this.chatBursts.delete(acc.id);
+      this.sql.exec("INSERT INTO chat_mutes (account_id,muted_until) VALUES (?,?) ON CONFLICT(account_id) DO UPDATE SET muted_until=excluded.muted_until", acc.id, now + CHAT_MUTE_MS);
+      this.announceChatMute(acc.name, mode === "public" ? channel : "tr", now);
+      try { ws.send(JSON.stringify({ type: "chat-error", error: "Art arda 5 mesaj gönderdiğin için 5 dakika susturuldun." })); } catch { /* kapalı soket */ }
+      return;
+    }
+    this.chatBursts.set(acc.id, burst);
     const reply = typeof raw.reply === "string" ? raw.reply.slice(0, 240) : "";
     const msg = {
       id: randHex(8), mode, channel,
@@ -536,6 +567,34 @@ export class World {
       this.broadcast({ type: "chat", message: msg }, true);
     }
     else this.sendToAccounts([acc.id, msg.toId], { type: "chat", message: msg });
+  }
+
+  announceChatMute(username, channel, now) {
+    const msg = { id: randHex(8), mode: "public", channel: ALLOWED_CHANNELS.has(channel) ? channel : "tr",
+      user: "Sistem", fromId: 0, to: "", toId: 0, avatar: "", time: clock(now), at: now,
+      text: username + " adlı kullanıcı art arda 5 mesaj gönderdiği için 5 dakika susturuldu.", image: "", reply: "", system: true };
+    this.sql.exec("INSERT INTO chat (id,mode,channel,sender,recipient,payload,created_at,sender_id,recipient_id) VALUES (?,?,?,?,?,?,?,?,?)",
+      msg.id, "public", msg.channel, "Sistem", "", JSON.stringify(msg), now, 0, 0);
+    this.sql.exec(`DELETE FROM chat WHERE mode='public' AND channel=? AND rowid NOT IN (
+      SELECT rowid FROM chat WHERE mode='public' AND channel=? ORDER BY created_at DESC,rowid DESC LIMIT 70)`, msg.channel, msg.channel);
+    this.broadcast({ type: "chat", message: msg }, true);
+  }
+
+  // Ağ başına en eski giriş yapmış canlı soket piksel atabilir; sonraki cihazlara doğrudan uyarı gider.
+  refreshIpClaims(ip) {
+    if (!ip) return;
+    const matches = [];
+    this.eachSocket((ws, a) => { if (a.ip === ip && a.init && a.accountId) matches.push([ws, a]); });
+    matches.sort((a, b) => (a[1].connectedAt || 0) - (b[1].connectedAt || 0));
+    const winner = matches[0] && matches[0][0];
+    for (const [ws, a] of matches) {
+      const allowed = ws === winner;
+      if (a.pixelAllowed !== allowed) {
+        a.pixelAllowed = allowed; ws.serializeAttachment(a);
+        try { ws.send(JSON.stringify({ type: "ip-limit", allowed,
+          message: allowed ? "Bu ağdaki piksel atma izni sana verildi." : "Bu ağdan başka bir cihaz piksel atıyor. Aynı ağdan yalnızca tek cihaz piksel koyabilir." })); } catch { /* kapalı soket */ }
+      }
+    }
   }
 
   dmReadAt(accountId, peerId) {
