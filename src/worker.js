@@ -12,7 +12,7 @@ const ONLINE_TTL = 90_000; // istemci 25 sn'de bir ping atar; 90 sn sessiz kalan
 const ALLOWED_CHANNELS = new Set(["tr", "en", "int", "art"]);
 const CHAT_PER_MIN = 30;        // hesap başına dakikada en çok mesaj
 const CHAT_SPAM_COUNT = 5;
-const CHAT_SPAM_WINDOW = 5_000;
+const CHAT_SPAM_WINDOW = 10_000;
 const CHAT_MUTE_MS = 5 * 60_000;
 const DM_AVATAR_CHARS = 8_000;  // DM listesinde/mesajlarda taşınan en büyük profil resmi
 
@@ -51,7 +51,6 @@ export class World {
     this.rl = new Map();          // hız sınırı sayaçları (bellekte)
     this.queues = new WeakMap();  // soket başına mesaj sırası
     this.lastChat = new WeakMap();
-    this.chatBursts = new Map();
     this.sql.exec(`CREATE TABLE IF NOT EXISTS pixels (
       x INTEGER NOT NULL, y INTEGER NOT NULL, color INTEGER NOT NULL,
       username TEXT NOT NULL, updated_at INTEGER NOT NULL,
@@ -64,6 +63,7 @@ export class World {
     )`);
     this.sql.exec("CREATE INDEX IF NOT EXISTS chat_created ON chat(created_at)");
     this.sql.exec("CREATE TABLE IF NOT EXISTS chat_mutes (account_id INTEGER PRIMARY KEY, muted_until INTEGER NOT NULL)");
+    this.sql.exec("CREATE TABLE IF NOT EXISTS chat_bursts (account_id INTEGER PRIMARY KEY, started_at INTEGER NOT NULL, last_at INTEGER NOT NULL, message_count INTEGER NOT NULL)");
     this.sql.exec("DELETE FROM chat_mutes WHERE muted_until<=?", Date.now());
     // DM'ler ada değil hesap kimliğine bağlanır: ad değişse de konuşma kaybolmaz
     for (const col of ["sender_id", "recipient_id"]) {
@@ -76,6 +76,17 @@ export class World {
         ORDER BY keep.created_at DESC, keep.rowid DESC LIMIT 70
       )`);
     this.sql.exec("CREATE INDEX IF NOT EXISTS chat_dm ON chat(mode, sender_id, recipient_id)");
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS organizations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE,
+      owner_id INTEGER NOT NULL, avatar TEXT NOT NULL DEFAULT '', title TEXT NOT NULL DEFAULT '',
+      description TEXT NOT NULL DEFAULT '', hidden INTEGER NOT NULL DEFAULT 0,
+      open_join INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL
+    )`);
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS organization_members (
+      organization_id INTEGER NOT NULL, account_id INTEGER NOT NULL, role TEXT NOT NULL DEFAULT 'member',
+      joined_at INTEGER NOT NULL, PRIMARY KEY (organization_id,account_id)
+    )`);
+    this.sql.exec("CREATE INDEX IF NOT EXISTS org_members_account ON organization_members(account_id)");
     this.sql.exec(`CREATE TABLE IF NOT EXISTS dm_read (
       account_id INTEGER NOT NULL, peer_id INTEGER NOT NULL,
       read_at INTEGER NOT NULL DEFAULT 0,
@@ -177,8 +188,10 @@ export class World {
 
     if (path === "/api/me" && request.method === "GET") return json({ account: this.profile(acc) });
     if (path === "/api/dms" && request.method === "GET") return json({ dms: this.dmList(acc) });
+    if (path === "/api/orgs" && request.method === "GET") return json({ organizations: this.organizationsFor(acc) });
     if (!isPost) return json({ error: "Bulunamadı" }, 404);
 
+    if (path === "/api/orgs/create") return this.createOrganization(acc, body);
     if (path === "/api/logout") {
       this.sql.exec("DELETE FROM sessions WHERE token_hash=?", auth.hash);
       this.dropSockets(s => s.sessionHash === auth.hash, true);
@@ -307,6 +320,34 @@ export class World {
   /* ---- hesap yardımcıları ---- */
   accountById(id) { return this.sql.exec("SELECT * FROM accounts WHERE id=?", id).toArray()[0]; }
 
+  organizationsFor(acc) {
+    return this.sql.exec(`SELECT o.id,o.name,o.avatar,o.title,o.description,o.hidden,o.open_join,o.created_at,m.role
+      FROM organization_members m JOIN organizations o ON o.id=m.organization_id
+      WHERE m.account_id=? ORDER BY o.created_at DESC`, acc.id).toArray();
+  }
+
+  createOrganization(acc, body) {
+    if (Number(acc.total) < 200) return json({ error: "Örgüt kurmak için en az 200 piksel atmış olmalısın." }, 403);
+    const name = String(body.name ?? "").trim();
+    if (!/^[A-Za-z0-9_.-]{3,32}$/.test(name)) return json({ error: "Örgüt adı 3-32 karakter olmalı; harf, rakam, nokta, tire ve alt çizgi kullanılabilir." }, 400);
+    const title = String(body.title ?? "").trim().slice(0, 80);
+    const description = String(body.description ?? "").trim().slice(0, 500);
+    const avatar = body.avatar == null ? "" : body.avatar;
+    if (typeof avatar !== "string" || avatar.length > MAX_AVATAR_CHARS || (avatar && !DATA_IMG.test(avatar))) return json({ error: "Örgüt avatarı geçersiz veya çok büyük." }, 400);
+    if (!title) return json({ error: "Örgüt başlığını gir." }, 400);
+    const nameKey = name.toLowerCase();
+    const now = Date.now();
+    let id;
+    try {
+      id = this.sql.exec(`INSERT INTO organizations (name,name_key,owner_id,avatar,title,description,hidden,open_join,created_at)
+        VALUES (?,?,?,?,?,?,?,?,?) RETURNING id`, name, nameKey, acc.id, avatar, title, description,
+        body.hidden ? 1 : 0, body.openJoin ? 1 : 0, now).toArray()[0].id;
+    } catch { return json({ error: "Bu örgüt adı kullanılıyor." }, 409); }
+    this.sql.exec("INSERT INTO organization_members (organization_id,account_id,role,joined_at) VALUES (?,?,?,?)", id, acc.id, "owner", now);
+    return json({ organization: this.sql.exec(`SELECT id,name,avatar,title,description,hidden,open_join,created_at,'owner' AS role
+      FROM organizations WHERE id=?`, id).toArray()[0] }, 201);
+  }
+
   profile(acc) {
     const today = dayKey(Date.now());
     const todayN = acc.day === today ? acc.day_n : 0;
@@ -362,7 +403,7 @@ export class World {
     for (const ws of this.ctx.getWebSockets()) {
       let a = null;
       try { a = ws.deserializeAttachment(); } catch { /* ignore */ }
-      if (a) fn(ws, a);
+      if (a && ws.readyState !== 3) fn(ws, a);
     }
   }
   setSocketName(accountId, name) {
@@ -443,10 +484,12 @@ export class World {
       if (!Number.isInteger(x) || !Number.isInteger(y) || !Number.isInteger(color) || x < 0 || x >= 6144 || y < 0 || y >= 5400 || color < 0 || color > 29) return;
       const acc = this.accountById(att.accountId);
       if (!acc) { this.dropSockets(s => s.accountId === att.accountId, false); return; }
-      if (att.pixelAllowed === false) {
-        try { ws.send(JSON.stringify({ type: "ip-limit", allowed: false, message: "Bu ağdan başka bir cihaz piksel atıyor. Aynı ağdan yalnızca tek cihaz piksel koyabilir." })); } catch { /* kapalı soket */ }
+      if (!this.ipPixelAllowed(ws, att)) {
+        att.pixelAllowed = false; ws.serializeAttachment(att);
+        try { ws.send(JSON.stringify({ type: "ip-limit", allowed: false, message: "IP kısıtlaması: Bu ağdan başka bir cihaz piksel atıyor. Aynı ağda yalnızca tek cihaz piksel koyabilir." })); } catch { /* kapalı soket */ }
         return;
       }
+      if (att.pixelAllowed === false) { att.pixelAllowed = true; ws.serializeAttachment(att); }
       const username = acc.name;
       const now = Date.now();
       // Aynı piksel zaten bu renkteyse hak harcama; sadece göndericiye onay (ack) yolla
@@ -535,17 +578,18 @@ export class World {
         return;
       }
     }
-    const burst = (this.chatBursts.get(acc.id) || []).filter(t => now - t <= CHAT_SPAM_WINDOW);
-    burst.push(now);
-    this.chatBursts.set(acc.id, burst);
-    if (burst.length >= CHAT_SPAM_COUNT) {
-      this.chatBursts.delete(acc.id);
+    const burst = this.sql.exec("SELECT started_at,last_at,message_count FROM chat_bursts WHERE account_id=?", acc.id).toArray()[0];
+    const count = burst && now - burst.last_at <= CHAT_SPAM_WINDOW ? burst.message_count + 1 : 1;
+    const startedAt = count === 1 ? now : burst.started_at;
+    this.sql.exec(`INSERT INTO chat_bursts (account_id,started_at,last_at,message_count) VALUES (?,?,?,?)
+      ON CONFLICT(account_id) DO UPDATE SET started_at=excluded.started_at,last_at=excluded.last_at,message_count=excluded.message_count`, acc.id, startedAt, now, count);
+    if (count >= CHAT_SPAM_COUNT) {
+      this.sql.exec("DELETE FROM chat_bursts WHERE account_id=?", acc.id);
       this.sql.exec("INSERT INTO chat_mutes (account_id,muted_until) VALUES (?,?) ON CONFLICT(account_id) DO UPDATE SET muted_until=excluded.muted_until", acc.id, now + CHAT_MUTE_MS);
       this.announceChatMute(acc.name, mode === "public" ? channel : "tr", now);
       try { ws.send(JSON.stringify({ type: "chat-error", error: "Art arda 5 mesaj gönderdiğin için 5 dakika susturuldun." })); } catch { /* kapalı soket */ }
       return;
     }
-    this.chatBursts.set(acc.id, burst);
     const reply = typeof raw.reply === "string" ? raw.reply.slice(0, 240) : "";
     const msg = {
       id: randHex(8), mode, channel,
@@ -578,6 +622,15 @@ export class World {
     this.sql.exec(`DELETE FROM chat WHERE mode='public' AND channel=? AND rowid NOT IN (
       SELECT rowid FROM chat WHERE mode='public' AND channel=? ORDER BY created_at DESC,rowid DESC LIMIT 70)`, msg.channel, msg.channel);
     this.broadcast({ type: "chat", message: msg }, true);
+  }
+
+  ipPixelAllowed(ws, att) {
+    if (!att.ip) return true;
+    let owner = null;
+    this.eachSocket((candidate, a) => {
+      if (a.ip === att.ip && a.init && a.accountId && (!owner || (a.connectedAt || 0) < (owner.a.connectedAt || 0))) owner = { ws: candidate, a };
+    });
+    return owner ? owner.ws === ws : att.pixelAllowed !== false;
   }
 
   // Ağ başına en eski giriş yapmış canlı soket piksel atabilir; sonraki cihazlara doğrudan uyarı gider.
