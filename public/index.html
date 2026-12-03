@@ -418,10 +418,10 @@ function upd(x,y){
     lv[k][y*lw[k]+x]=v;
   }
 }
-let liveSocket=null,liveSocketUser="",liveRetry=1000,liveConnected=false,liveBeat=0,liveLast=Date.now(),flushT=0;
+let liveSocket=null,liveSocketTok="",liveRetry=1000,liveConnected=false,liveBeat=0,liveLast=Date.now(),flushT=0;
 const liveOut=new Map(); // sunucudan onay (ack) gelmemiş piksellerim
 function flushOut(){clearTimeout(flushT);let n=0,rest=false;const now=Date.now();for(const p of liveOut.values()){if(now-p.t<8000)continue;if(n>=15){rest=true;break}if(!liveSend(p))return;p.t=now;n++}if(rest)flushT=setTimeout(flushOut,3200)}
-function liveRename(){if(liveSocket&&liveSocketUser!==liveUsername().slice(0,32)){const s=liveSocket;liveSocket=null;liveConnected=false;try{s.close()}catch(e){}liveRetry=1000;connectLive()}}
+function liveRename(){if(liveSocket&&liveSocketTok!==getTok()){const s=liveSocket;liveSocket=null;liveConnected=false;try{s.close()}catch(e){}liveRetry=1000;connectLive()}}
 setInterval(liveRename,1000);
 function livePixel(p){liveRename();p.t=0;liveOut.set(p.x+","+p.y,p);if(liveOut.size>4000)liveOut.delete(liveOut.keys().next().value);flushOut()}
 function liveSend(payload){try{if(liveSocket&&liveSocket.readyState===WebSocket.OPEN){liveSocket.send(JSON.stringify(payload));return true}}catch(e){}return false}
@@ -433,11 +433,12 @@ document.addEventListener("visibilitychange",()=>{if(document.hidden)return;if(!
 function connectLive(){
   if(!/^https?:$/.test(location.protocol))return;
   if(liveSocket&&liveSocket.readyState<2)return;
-  const u=new URL("/ws",location.href);u.protocol=location.protocol==="https:"?"wss:":"ws:";liveSocketUser=liveUsername().slice(0,32);u.searchParams.set("user",liveSocketUser);
+  const u=new URL("/ws",location.href);u.protocol=location.protocol==="https:"?"wss:":"ws:";liveSocketTok=getTok();
   try{liveSocket=new WebSocket(u.toString())}catch(e){setTimeout(connectLive,liveRetry);liveRetry=Math.min(15000,liveRetry*1.7);return}
   const ws=liveSocket;
-  liveSocket.addEventListener("open",()=>{liveConnected=true;liveRetry=1000;liveLast=Date.now();clearInterval(liveBeat);liveBeat=setInterval(()=>{if(Date.now()-liveLast>70000){const s=liveSocket;liveSocket=null;try{s.close()}catch(e){}connectLive();return}liveSend({type:"ping"});flushOut()},25000);for(const p of liveOut.values())p.t=0;flushOut();say("Çevrimiçi dünyaya bağlandı",1500)});
+  liveSocket.addEventListener("open",()=>{liveConnected=true;liveSend({type:"auth",token:getTok()});liveRetry=1000;liveLast=Date.now();clearInterval(liveBeat);liveBeat=setInterval(()=>{if(Date.now()-liveLast>70000){const s=liveSocket;liveSocket=null;try{s.close()}catch(e){}connectLive();return}liveSend({type:"ping"});flushOut()},25000);for(const p of liveOut.values())p.t=0;flushOut();say("Çevrimiçi dünyaya bağlandı",1500)});
   liveSocket.addEventListener("message",ev=>{liveLast=Date.now();let m;try{m=JSON.parse(ev.data)}catch(e){return}
+    if(m.type==="auth"){onAuth(m);return}
     if(m.type==="snapshot"){
       if(m.online!=null)setOnline(m.online);
       for(const q of (m.pixels||[])){applyLivePixel(q[0],q[1],q[2]);const o=liveOut.get(q[0]+","+q[1]);if(o&&o.color===q[2])liveOut.delete(q[0]+","+q[1])}
@@ -478,14 +479,35 @@ function paintAt(p){
   lastQ=q;
 }
 
-/* hesaplar (şimdilik sadece bu cihazda) */
-const ACC="pixtr:acc:v1",SES="pixtr:ses:v1";
+/* hesaplar: sunucuda tutulur. Bu cihazda sadece oturum anahtarı ve profil önbelleği durur */
+const ACC="pixtr:acc:v1",SES="pixtr:ses:v1",TOK="pixtr:tok:v1";
 let accs={},me=null;
 const lset=(k,v)=>{try{v==null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch(e){}};
-try{accs=JSON.parse(localStorage.getItem(ACC)||"{}")||{};const s=localStorage.getItem(SES);if(s&&accs[s])me=s}catch(e){}
+const getTok=()=>{try{return sessionStorage.getItem(TOK)||localStorage.getItem(TOK)||""}catch(e){return""}};
+function setTok(t,persist){try{sessionStorage.removeItem(TOK);localStorage.removeItem(TOK);if(t)(persist?localStorage:sessionStorage).setItem(TOK,t)}catch(e){}}
 const saveAcc=()=>lset(ACC,JSON.stringify(accs));
 const today=()=>{const d=new Date();return d.getFullYear()+"-"+(d.getMonth()+1)+"-"+d.getDate()};
 const dayN=a=>a.day===today()?a.dayN:0;
+async function api(path,body){
+  const h={"content-type":"application/json"},t=getTok();if(t)h.authorization="Bearer "+t;
+  try{const r=await fetch(path,{method:body===undefined?"GET":"POST",headers:h,body:body===undefined?undefined:JSON.stringify(body)});const d=await r.json().catch(()=>({}));return{ok:r.ok,status:r.status,d}}
+  catch(e){return{ok:false,status:0,d:{error:"Sunucuya ulaşılamadı"}}}
+}
+function adopt(p){const k=String(p.name).toLowerCase();accs={};accs[k]={srv:true,name:p.name,id:String(p.id),av:p.avatar||null,total:p.total,day:today(),dayN:p.today,rd:p.rankToday,rt:p.rankTotal};me=k;saveAcc();lset(SES,k)}
+function clearLocal(){accs={};me=null;lset(ACC,null);lset(SES,null);setTok("")}
+async function refreshMe(){
+  if(!getTok())return;
+  const r=await api("/api/me");
+  if(r.ok&&r.d.account){adopt(r.d.account);ui();if(uw.classList.contains("open"))render()}
+  else if(r.status===401){clearLocal();ui();if(uw.classList.contains("open"))render();say("Oturum süresi doldu, tekrar giriş yap",3500);liveRename()}
+}
+// Sunucu oturumu geçersiz saydıysa (başka cihazda çıkış, parola değişimi, hesap silme) burada da çık
+function onAuth(m){
+  if(m.invalid&&getTok()){clearLocal();ui();if(uw.classList.contains("open"))render();say("Oturum sona erdi, tekrar giriş yap",3500);liveRename()}
+  else if(m.ok&&me&&accs[me]&&m.name&&accs[me].name!==m.name)refreshMe();
+}
+// Eski (sadece bu cihazda duran, sunucusuz) hesaplar artık geçerli değil: sunucu hesabı gerekir
+try{if(getTok()){const s=localStorage.getItem(SES),c=JSON.parse(localStorage.getItem(ACC)||"{}");if(s&&c[s]&&c[s].srv){accs=c;me=s}}else{lset(ACC,null);lset(SES,null)}}catch(e){}
 
 /* süre: en çok 60 sn, piksel başına 4 sn, saniyede 1 sn dolum */
 const COST=4,MAXP=60,PKEY="pixtr:pool:v1",tm=$("tm"),tg=$("tg"),ucEl=$("uc"),pcEl=$("pc"),menu=$("menu"),srch=$("srch"),sq=$("sq");
@@ -556,9 +578,7 @@ const uw=$("uw"),ubody=$("ubody"),avf=$("avf"),sp='<span class="sp"></span>';
 let view="profile",tab="login";
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const NAME_OK=/^[\p{L}\p{N}_.-]{3,16}$/u;
-async function sha(s){try{const b=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s));return[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("")}catch(e){let h=5381;for(let i=0;i<s.length;i++)h=((h<<5)+h+s.charCodeAt(i))|0;return"f"+(h>>>0).toString(16)}}
-const genId=()=>Array.from({length:4},()=>"abcdefghijklmnopqrstuvwxyz"[Math.random()*26|0]).join("")+(100+Math.random()*900|0);
-function openUser(){closeMenu();view="profile";uw.classList.add("open");render()}
+function openUser(){closeMenu();view="profile";uw.classList.add("open");render();refreshMe()}
 function closeUser(){uw.classList.remove("open")}
 $("uclose").addEventListener("click",closeUser);
 $("uwin").addEventListener("click",()=>uw.classList.toggle("win"));
@@ -567,8 +587,8 @@ function render(){
   if(!a){
     if(tab==="login"){
       ubody.innerHTML='<p class="auth-note">Daha fazla özellik ve istatistik için giriş yapın.</p>'+ 
-      '<h2 class="auth-title">Kullanıcı adı veya E-Posta<br>ile giriş yap:</h2>'+ 
-      '<div class="auth-form"><input id="fu" placeholder="Kullanıcı Adı veya E-Posta" maxlength="64" autocomplete="username" autocapitalize="off">'+
+      '<h2 class="auth-title">Kullanıcı adı<br>ile giriş yap:</h2>'+ 
+      '<div class="auth-form"><input id="fu" placeholder="Kullanıcı Adı" maxlength="16" autocomplete="username" autocapitalize="off">'+
       '<input id="fp" type="password" placeholder="Parola" autocomplete="current-password"></div>'+ 
       '<div class="auth-keep"><span>Giriş yapıl kal:</span><select id="authkeep"><option>Bir aylığına</option><option>Bir haftalığına</option><option>Bir günlüğüne</option><option>Oturum boyunca</option></select></div>'+ 
       '<button class="auth-submit" data-a="submit">Giriş Yap</button>'+ 
@@ -577,7 +597,7 @@ function render(){
       '<button class="auth-switch" data-a="treg">Kayıt Ol</button><div class="auth-error" id="er"></div>';
     }else{
       ubody.innerHTML='<p class="auth-note">Hesabını oluştur ve daha fazla özelliğe eriş.</p>'+ 
-      '<h2 class="auth-title">Kullanıcı adı ile kayıt ol:</h2>'+ 
+      '<h2 class="auth-title">Kullanıcı adı ile kayıt ol:</h2>'+ '<p class="auth-note">Kullanıcı adı 3-16 karakter (harf, rakam, _ . -). Parola en az 8 karakter olmalı ve harf ile rakam içermeli.</p>'+ 
       '<div class="auth-form"><input id="fu" placeholder="Kullanıcı Adı" maxlength="16" autocomplete="username" autocapitalize="off">'+
       '<input id="fp" type="password" placeholder="Parola" autocomplete="new-password">'+
       '<input id="fp2" type="password" placeholder="Parola (tekrar)" autocomplete="new-password"></div>'+ 
@@ -587,38 +607,33 @@ function render(){
     }
     return;
   }
-  const rk=f=>1+Object.values(accs).filter(x=>f(x)>f(a)).length,head='<h2 class="pt">Profil</h2>';
-  if(view==="name")ubody.innerHTML=head+'<div class="fm"><input id="fn" maxlength="16" value="'+esc(a.name)+'" autocapitalize="off"><div class="er" id="er"></div><button class="gb" data-a="savename">Kaydet</button><button class="gb" data-a="vprof">İptal</button></div>';
+  const head='<h2 class="pt">Profil</h2>';
+  if(view==="name")ubody.innerHTML=head+'<div class="fm"><input id="fn" maxlength="16" value="'+esc(a.name)+'" autocapitalize="off"><p class="avl">Adını 7 günde bir değiştirebilirsin.</p><div class="er" id="er"></div><button class="gb" data-a="savename">Kaydet</button><button class="gb" data-a="vprof">İptal</button></div>';
   else if(view==="pass")ubody.innerHTML=head+'<div class="fm"><input id="po" type="password" placeholder="Eski parola" autocomplete="current-password"><input id="pn" type="password" placeholder="Yeni parola" autocomplete="new-password"><input id="pn2" type="password" placeholder="Yeni parola (tekrar)" autocomplete="new-password"><div class="er" id="er"></div><button class="gb" data-a="savepass">Kaydet</button><button class="gb" data-a="vprof">İptal</button></div>';
-  else if(view==="del")ubody.innerHTML=head+'<p>Hesabın bu cihazdan silinecek. Emin misin?</p><button class="gb" data-a="delyes">Evet, sil</button><button class="gb" data-a="vprof">Vazgeç</button>';
+  else if(view==="del")ubody.innerHTML=head+'<p>Hesabın ve istatistiklerin sunucudan kalıcı olarak silinecek. Onaylamak için parolanı gir.</p><div class="fm"><input id="pd" type="password" placeholder="Parolan" autocomplete="current-password"><div class="er" id="er"></div></div><button class="gb" data-a="delyes">Evet, sil</button><button class="gb" data-a="vprof">Vazgeç</button>';
   else ubody.innerHTML=head+
     '<div class="av">'+(a.av?'<img src="'+a.av+'" alt="Profil resmi">':'<div class="ph">'+IC.user+'</div>')+'</div>'+
     '<p class="avl"><a data-a="avpick">'+(a.av?"Resmi Değiştir":"Profil Resmi Ekle")+'</a>'+(a.av?sp+'<a data-a="avdel">Kaldır</a>':"")+'</p>'+
-    '<p>Bugün Atılan Pikseller: <b>'+dayN(a)+'</b></p><p>Günlük Sıralama: # <b>'+fmt(rk(dayN))+'</b></p>'+
-    '<p>Atılan Pikseller: <b>'+fmt(a.total)+'</b></p><p>Genel Sıralama: # <b>'+fmt(rk(x=>x.total))+'</b></p>'+
+    '<p>Bugün Atılan Pikseller: <b>'+dayN(a)+'</b></p><p>Günlük Sıralama: # <b>'+fmt(a.rd||0)+'</b></p>'+
+    '<p>Atılan Pikseller: <b>'+fmt(a.total)+'</b></p><p>Genel Sıralama: # <b>'+fmt(a.rt||0)+'</b></p>'+
     '<p class="who">Adınız: <b class="nm">'+esc(a.name)+'</b> <small>[ '+a.id+' ]</small></p>'+
     '<p class="lk">( <a data-a="logout">Çıkış Yap</a>'+sp+'<a data-a="vname">Adı Değiştir</a>'+sp+'<a data-a="vlogin">Giriş Yöntemleri</a>'+sp+'<a data-a="vpass">Parola Değiştir</a>'+sp+'<a data-a="vdel">Hesabı Sil</a> )<br>( <a data-a="vsoc">Sosyal Ayarlar</a> )</p>';
 }
+async function busy(t,fn){if(t.disabled)return;t.disabled=true;try{await fn()}finally{t.disabled=false}}
 ubody.addEventListener("click",async e=>{
   const t=e.target.closest("[data-a]");if(!t)return;
   const act=t.dataset.a,v=id=>($(id)||{}).value||"",er=m=>{const x=$("er");if(x)x.textContent=m};
   if(act==="tlogin"||act==="treg"){tab=act==="treg"?"reg":"login";render()}
-  else if(act==="submit"){
-    const nm=v("fu").trim(),pw=v("fp"),k=nm.toLowerCase();
-    if(tab==="login"){
-      const a=accs[k];if(!a||a.hash!==await sha(a.salt+pw))return er("Kullanıcı adı veya parola yanlış");
-      me=k;lset(SES,k);render();ui();say("Giriş yapıldı");
-    }else{
-      if(!NAME_OK.test(nm))return er("Kullanıcı adı 3-16 karakter olmalı (harf, rakam, _ . -)");
-      if(accs[k])return er("Bu kullanıcı adı alınmış");
-      if(pw.length<6)return er("Parola en az 6 karakter olmalı");
-      if(pw!==v("fp2"))return er("Parolalar aynı değil");
-      const salt=Math.random().toString(36).slice(2)+Date.now().toString(36);
-      accs[k]={name:nm,id:genId(),salt,hash:await sha(salt+pw),av:null,total:0,day:today(),dayN:0};
-      saveAcc();me=k;lset(SES,k);view="profile";render();ui();say("Hesap oluşturuldu");
-    }
-  }
-  else if(act==="logout"){me=null;lset(SES,null);closeUser();ui();say("Çıkış yapıldı")}
+  else if(act==="submit"){await busy(t,async()=>{
+    const nm=v("fu").trim(),pw=v("fp");
+    if(!nm||!pw)return er("Kullanıcı adı ve parola gerekli");
+    if(tab==="reg"&&pw!==v("fp2"))return er("Parolalar aynı değil");
+    const ks=$("authkeep"),ki=ks?ks.selectedIndex:0,keep=tab==="reg"?30:([30,7,1,0][ki]||0);
+    const r=await api(tab==="login"?"/api/login":"/api/register",{name:nm,password:pw,keep});
+    if(!r.ok)return er(r.d.error||"İşlem başarısız");
+    setTok(r.d.token,tab==="reg"||ki<3);adopt(r.d.account);view="profile";render();ui();liveRename();say(tab==="login"?"Giriş yapıldı":"Hesap oluşturuldu");
+  })}
+  else if(act==="logout"){await api("/api/logout",{});clearLocal();closeUser();ui();liveRename();say("Çıkış yapıldı")}
   else if(act==="vname"){view="name";render()}
   else if(act==="vpass"){view="pass";render()}
   else if(act==="vdel"){view="del";render()}
@@ -627,30 +642,30 @@ ubody.addEventListener("click",async e=>{
   else if(act==="vlogin")say("Giriş yöntemi: kullanıcı adı ve parola")
   else if(act==="vsoc")say("Sosyal ayarlar yakında")
   else if(act==="avpick")avf.click()
-  else if(act==="avdel"){accs[me].av=null;saveAcc();render()}
-  else if(act==="savename"){
-    const nm=v("fn").trim(),nk=nm.toLowerCase();
-    if(!NAME_OK.test(nm))return er("Kullanıcı adı 3-16 karakter olmalı (harf, rakam, _ . -)");
-    if(nk!==me&&accs[nk])return er("Bu kullanıcı adı alınmış");
-    const a=accs[me];a.name=nm;if(nk!==me){accs[nk]=a;delete accs[me];me=nk;lset(SES,nk)}
-    saveAcc();view="profile";render();
-  }
-  else if(act==="savepass"){
-    const a=accs[me];
-    if(a.hash!==await sha(a.salt+v("po")))return er("Eski parola yanlış");
-    if(v("pn").length<6)return er("Yeni parola en az 6 karakter olmalı");
+  else if(act==="avdel"){const r=await api("/api/avatar",{avatar:null});if(!r.ok)return say(r.d.error||"Hata");adopt(r.d.account);render()}
+  else if(act==="savename"){await busy(t,async()=>{
+    const r=await api("/api/rename",{name:v("fn").trim()});
+    if(!r.ok)return er(r.d.error||"İşlem başarısız");
+    adopt(r.d.account);view="profile";render();ui();
+  })}
+  else if(act==="savepass"){await busy(t,async()=>{
     if(v("pn")!==v("pn2"))return er("Parolalar aynı değil");
-    a.salt=Math.random().toString(36).slice(2)+Date.now().toString(36);a.hash=await sha(a.salt+v("pn"));
-    saveAcc();view="profile";render();say("Parola değişti");
-  }
-  else if(act==="delyes"){delete accs[me];me=null;saveAcc();lset(SES,null);closeUser();ui();say("Hesap silindi")}
+    const r=await api("/api/password",{oldPassword:v("po"),newPassword:v("pn")});
+    if(!r.ok)return er(r.d.error||"İşlem başarısız");
+    view="profile";render();say("Parola değişti; diğer cihazlardaki oturumlar kapandı",3500);
+  })}
+  else if(act==="delyes"){await busy(t,async()=>{
+    const r=await api("/api/delete",{password:v("pd")});
+    if(!r.ok)return er(r.d.error||"İşlem başarısız");
+    clearLocal();closeUser();ui();liveRename();say("Hesap silindi");
+  })}
 });
 avf.addEventListener("change",()=>{
   const f=avf.files[0];avf.value="";if(!f||!me)return;
   const u=URL.createObjectURL(f),im=new Image();
   im.onload=()=>{const c=document.createElement("canvas");c.width=c.height=128;const s=Math.min(im.width,im.height);
     c.getContext("2d").drawImage(im,(im.width-s)/2,(im.height-s)/2,s,s,0,0,128,128);
-    accs[me].av=c.toDataURL("image/jpeg",.85);saveAcc();URL.revokeObjectURL(u);render()};
+    const d=c.toDataURL("image/jpeg",.85);URL.revokeObjectURL(u);api("/api/avatar",{avatar:d}).then(r=>{if(!r.ok)return say(r.d.error||"Resim kaydedilemedi");adopt(r.d.account);render()})};
   im.onerror=()=>{URL.revokeObjectURL(u);say("Resim açılamadı")};
   im.src=u;
 });
@@ -719,7 +734,7 @@ try{
     }
     lv[k]=a;lw[k]=w;lh[k]=h;
   }
-  restore();ready=true;fitView();restoreView();connectLive();toastEl.classList.remove("on");req();
+  restore();ready=true;fitView();restoreView();connectLive();refreshMe();toastEl.classList.remove("on");req();
 }catch(e){say("Bu tarayıcı haritayı açamadı. Güncel Chrome veya Safari dene.",8000)}
 })();
 </script>
@@ -821,6 +836,7 @@ try{
  }
  function send(text,image){
   if(!text.trim()&&!image)return;
+  if(currentUsername()==='Misafir'){window.pixSay&&window.pixSay('Sohbet için giriş yap',2200);return}
   const t=text.trim(),rp=reply?reply.user+': '+(reply.text||'resim'):'';
   input.value='';reply=null;$('chReply').hidden=true;
   avatarThumb(av=>{const message={id:String(Date.now()+Math.random()),mode,channel,to:dmUser,user:currentUsername(),avatar:av,time:now(),text:t,image:image||'',reply:rp};messages.push(message);if(window.pixelLiveSend)window.pixelLiveSend({type:'chat',message});render();});
