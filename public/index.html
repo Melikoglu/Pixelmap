@@ -473,7 +473,7 @@ function connectLive(){
     if(m.type==="snapshot"){
       if(m.online!=null)setOnline(m.online);
       for(const q of (m.pixels||[])){applyLivePixel(q[0],q[1],q[2]);const o=liveOut.get(q[0]+","+q[1]);if(o&&o.color===q[2])liveOut.delete(q[0]+","+q[1])}
-      for(const msg of (m.messages||[]))window.dispatchEvent(new CustomEvent("pixel-chat-history",{detail:msg}));
+      if(Array.isArray(m.messages)&&m.messages.length)window.dispatchEvent(new CustomEvent("pixel-chat-history-batch",{detail:m.messages}));
       if(Array.isArray(m.dms))window.dispatchEvent(new CustomEvent("pixel-chat-dms",{detail:m.dms}));
     }else if(m.type==="online"){setOnline(m.count)}else if(m.type==="pixel"){const q=m.pixel;if(q){applyLivePixel(q.x,q.y,q.color);const o=liveOut.get(q.x+","+q.y);if(o&&o.color===q.color)liveOut.delete(q.x+","+q.y)}}
     else if(m.type==="chat"&&m.message)window.dispatchEvent(new CustomEvent("pixel-chat-message",{detail:m.message}));
@@ -1069,7 +1069,20 @@ try{
   if(m.mode==='dm'){renderDms();badge();if(mode==='dm'&&dmPeer&&dmPeer.key===keyOf(m))render()}
   else if(mode==='public'&&m.channel===channel)render();
  });
- window.addEventListener('pixel-chat-dms',e=>{
+ window.addEventListener('pixel-chat-history-batch',e=>{
+  const batch=Array.isArray(e.detail)?e.detail:[];
+  let publicChanged=false,dmChanged=false,dmVisibleChanged=false;
+  for(const m of batch){
+   if(!ingest(m,false))continue;
+   if(m.mode==='dm'){
+    dmChanged=true;
+    if(mode==='dm'&&dmPeer&&dmPeer.key===keyOf(m))dmVisibleChanged=true;
+   }else if(mode==='public'&&m.channel===channel)publicChanged=true;
+  }
+  if(dmChanged){renderDms();badge()}
+  if(publicChanged||dmVisibleChanged)render();
+ });
+  window.addEventListener('pixel-chat-dms',e=>{
   (Array.isArray(e.detail)?e.detail:[]).forEach(applyServerDm);
   renderDms();badge();
  });
