@@ -90,6 +90,9 @@ export class World {
     this.rl = new Map();          // hız sınırı sayaçları (bellekte)
     this.queues = new WeakMap();  // soket başına mesaj sırası
     this.lastChat = new WeakMap();
+    this.pixelSnapshot = null;
+    this.pixelSnapshotIndex = null;
+    this.medalCache = new Map();
     this.sql.exec(`CREATE TABLE IF NOT EXISTS pixels (
       x INTEGER NOT NULL, y INTEGER NOT NULL, color INTEGER NOT NULL,
       username TEXT NOT NULL, updated_at INTEGER NOT NULL,
@@ -615,7 +618,11 @@ export class World {
 
   /* ================= WebSocket ================= */
   snapshot(acc) {
-    const pixels = this.sql.exec("SELECT x,y,color FROM pixels").toArray().map(r => [r.x, r.y, r.color]);
+    if (!this.pixelSnapshot) {
+      this.pixelSnapshot = this.sql.exec("SELECT x,y,color FROM pixels").toArray().map(r => [r.x, r.y, r.color]);
+      this.pixelSnapshotIndex = new Map(this.pixelSnapshot.map((p, i) => [`${p[0]},${p[1]}`, i]));
+    }
+    const pixels = this.pixelSnapshot;
     const rows = this.sql.exec(
       "SELECT payload,mode,sender_id,recipient_id FROM chat ORDER BY created_at DESC LIMIT 400").toArray();
     const messages = rows.reverse()
@@ -626,8 +633,13 @@ export class World {
 
   messageWithMedal(message) {
     if (!message) return message;
-    const sender = message.fromId ? this.accountById(message.fromId) : null;
-    return { ...message, medal: sender ? medalFor(sender.total) : null };
+    const senderId = Number(message.fromId) || 0;
+    if (!senderId) return { ...message, medal: null };
+    if (this.medalCache.has(senderId)) return { ...message, medal: this.medalCache.get(senderId) };
+    const sender = this.accountById(senderId);
+    const medal = sender ? medalFor(sender.total) : null;
+    this.medalCache.set(senderId, medal);
+    return { ...message, medal };
   }
 
   // Mesajlar soket başına sırayla işlenir (auth beklerken sonraki mesajlar araya girmesin)
@@ -702,10 +714,21 @@ export class World {
       const today = dayKey(now);
       if (acc.day === today) this.sql.exec("UPDATE accounts SET total=total+1, day_n=day_n+1 WHERE id=?", acc.id);
       else this.sql.exec("UPDATE accounts SET total=total+1, day=?, day_n=1 WHERE id=?", today, acc.id);
+      this.medalCache.delete(acc.id);
       this.sql.exec(
         `INSERT INTO pixels (x,y,color,username,updated_at) VALUES (?,?,?,?,?)
          ON CONFLICT(x,y) DO UPDATE SET color=excluded.color, username=excluded.username, updated_at=excluded.updated_at`,
         x, y, color, username, now);
+      if (this.pixelSnapshot) {
+        const key = `${x},${y}`;
+        const index = this.pixelSnapshotIndex.get(key);
+        if (index === undefined) {
+          this.pixelSnapshotIndex.set(key, this.pixelSnapshot.length);
+          this.pixelSnapshot.push([x, y, color]);
+        } else {
+          this.pixelSnapshot[index][2] = color;
+        }
+      }
       if (prev && prev.color !== color) this.sql.exec("UPDATE color_stats SET n=MAX(0,n-1) WHERE color=?", prev.color);
       if (!prev || prev.color !== color) {
         this.sql.exec("INSERT INTO color_stats (color,n) VALUES (?,1) ON CONFLICT(color) DO UPDATE SET n=n+1", color);
