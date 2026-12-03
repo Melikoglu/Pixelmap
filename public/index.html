@@ -224,6 +224,42 @@ body.menuopen #menubtn{box-shadow:0 0 6px rgba(0,0,0,.6);z-index:8}
 #chatwin .ch-tool svg{width:17px;height:17px}
 #chatwin .ch-send svg{width:13px;height:13px}
 #chatwin .ch-lang{width:33px!important;background:linear-gradient(#e7d8c3,#f8f2e8)!important;border:1px solid #8a8a8a!important;border-radius:3px;font:600 13px "Courier New",ui-monospace,monospace!important}
+
+/* Şablonlar penceresi */
+.tpl-body{padding:0 6% 40px;color:#555;font-family:Montserrat,system-ui,sans-serif}
+.tpl-h{font-size:22px;font-weight:500;text-align:center;margin:18px 0 12px;color:#555}
+.tpl-intro{font-size:14px;line-height:1.4;text-align:center;margin:0 0 12px;color:#666}
+.tpl-row{position:relative;padding:12px 34px 12px 0;border-bottom:1px solid #ddd;min-height:42px}
+.tpl-t{font-size:16px;line-height:1.35;color:#555}
+.tpl-t kbd{display:inline-grid;place-items:center;vertical-align:middle;min-width:20px;height:20px;padding:0 3px;border:1px solid #ccc;border-radius:3px;background:#fff;color:#555;font:600 11px/1 Montserrat,system-ui,sans-serif;margin-left:6px;box-shadow:0 0 0 1px #eee}
+.tpl-d{font-size:14px;line-height:1.35;color:#777;margin-top:5px}
+.tpl-chk{position:absolute;right:0;top:12px;width:22px;height:22px;cursor:pointer}
+.tpl-chk input{position:absolute;opacity:0;width:100%;height:100%;margin:0;cursor:pointer}
+.tpl-chk span{display:block;width:22px;height:22px;box-sizing:border-box;border:1px solid #777;border-radius:3px;background:#fff}
+.tpl-chk input:checked+span{background:#087cf0;border-color:#087cf0}
+.tpl-chk input:checked+span:after{content:"";position:absolute;left:7px;top:2px;width:6px;height:12px;border:solid #fff;border-width:0 3px 3px 0;transform:rotate(45deg)}
+.tpl-row:has(.tpl-num){padding-right:70px}
+.tpl-num{position:absolute;right:0;top:12px;width:62px;height:23px;box-sizing:border-box;border:1px solid #000;border-radius:0;background:#fff;color:#000;padding:0 5px;font:500 14px/21px Montserrat,system-ui,sans-serif}
+.tpl-links{text-align:center;margin:14px 0;font-size:14px;line-height:1.5;color:#333}
+.tpl-links a{color:#1a6fb5;cursor:pointer}
+.tpl-form{display:none;grid-template-columns:64px minmax(0,1fr) auto;gap:5px;align-items:center;border:3px solid #ccc;padding:6px;margin-top:14px;font-size:14px;color:#666}
+.tpl-form.open{display:grid}
+.tpl-file{position:relative;height:96px;background:#eee center/contain no-repeat;display:grid;place-items:center;text-align:center;image-rendering:pixelated;cursor:pointer;color:#1a6fb5;line-height:1.2}
+.tpl-file.has span{display:none}
+.tpl-mid{display:flex;flex-direction:column;gap:5px;min-width:0}
+.tpl-mid select{padding:0 1px!important;font-size:13px!important}
+.tpl-mid input[type=text],.tpl-mid select{min-width:0;width:100%;height:23px;box-sizing:border-box;border:1px solid #000;border-radius:0;background:#fff;color:#000;padding:0 4px;font:500 14px/21px Montserrat,system-ui,sans-serif}
+.tpl-line{display:flex;align-items:center;gap:4px;min-width:0}
+.tpl-line label{flex:none}
+.tpl-size{text-align:center}
+.tpl-btns{display:flex;flex-direction:column;gap:2px}
+.tpl-btns button{min-width:56px;padding:3px 4px;border:1px solid #777;border-radius:0;background:#e8e8e8;color:#111;font:500 14px/1.15 Montserrat,system-ui,sans-serif;cursor:pointer}
+.tpl-btns button:disabled{color:#999;cursor:default}
+.tpl-list{margin-top:6px}
+.tpl-item{display:grid;grid-template-columns:40px minmax(0,1fr) auto;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid #ddd;font-size:14px}
+.tpl-th{width:40px;height:40px;background:#eee center/contain no-repeat;image-rendering:pixelated;border:1px solid #ccc}
+.tpl-in{min-width:0}.tpl-in b{display:block;font-weight:600;color:#444;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tpl-in small{color:#888;font-size:12px}
+.tpl-act{display:flex;gap:8px;align-items:center}.tpl-act a{color:#1a6fb5;cursor:pointer}
 </style>
 </head>
 <body>
@@ -270,6 +306,31 @@ body.menuopen #menubtn{box-shadow:0 0 6px rgba(0,0,0,.6);z-index:8}
  </div>
 </div>
 
+<div id="tplWin" class="stats-win" aria-hidden="true">
+ <div class="stats-head"><div class="stats-title">Şablonlar</div><button class="stats-close" id="tplClose" aria-label="Kapat">X</button></div>
+ <div class="tpl-body">
+  <h2 class="tpl-h">Şablonlar</h2>
+  <p class="tpl-intro">Sürekli tek bir renk atmaktan sıkıldın mı? Bir çizim yapmak istedin ancak piksel sayarak çizmek istemiyor musun? Şablonlar sana bu konuda yardım olacak! Şablonlar tuvalin üzerinde istediğiniz resmi koymanızı ve böylece rahatlıkla çizim yapmanızı sağlar. Şablondaki bir piksel tuvaldeki bir piksele denk gelecektir.</p>
+  <div class="tpl-row"><div class="tpl-t">Overlay'i Etkinleştir <kbd>T</kbd></div><div class="tpl-d">Şablonları tuval üzerinde göster.</div><label class="tpl-chk"><input type="checkbox" id="tplOn"><span></span></label></div>
+  <div class="tpl-row"><div class="tpl-t">Yakınlaştırmada Pikselleri Küçült</div><div class="tpl-d">Büyük ölçeklerde şablonun piksellerini küçük kareler halinde göster.</div><label class="tpl-chk"><input type="checkbox" id="tplSmall"><span></span></label></div>
+  <div class="tpl-row"><div class="tpl-t">Overlay Opaklığı</div><div class="tpl-d">Overlay'in yüzde olarak opaklığı.</div><input class="tpl-num" id="tplOp" type="number" min="0" max="100" step="1" inputmode="numeric"></div>
+  <div class="tpl-form" id="tplForm">
+   <div class="tpl-file" id="tplFile"><span>Dosya Seç</span></div>
+   <div class="tpl-mid">
+    <input type="text" id="tplName" placeholder="Şablon Adı" maxlength="40" autocomplete="off">
+    <div class="tpl-line"><label for="tplCanvas">Tuval:</label><select id="tplCanvas"><option>Küçük Harita</option></select></div>
+    <div class="tpl-line"><label for="tplXY">Kordinatlar:</label><input type="text" id="tplXY" placeholder="X_Y or URL" autocomplete="off"></div>
+    <div class="tpl-size">Boyutlar: <span id="tplDim">N/A</span></div>
+   </div>
+   <div class="tpl-btns"><button type="button" id="tplBack">Geri Dön</button><button type="button" id="tplSave" disabled>Kaydet</button></div>
+  </div>
+  <input type="file" id="tplPick" accept="image/*" hidden>
+  <input type="file" id="tplImportPick" accept=".json,application/json" hidden>
+  <div class="tpl-links"><span id="tplLinkA"></span> | <a id="tplImport">Şablonları içe aktar</a></div>
+  <div class="tpl-list" id="tplList"></div>
+ </div>
+</div>
+
 <div id="toast" role="status"></div>
 <script>
 (async()=>{
@@ -284,6 +345,7 @@ const RK=new Uint8Array(40).fill(3);RK[0]=0;RK[1]=1;RK[2]=2;
 const lv=[],lw=[],lh=[],placed=new Map();
 let vw=0,vh=0,rd=1,scale=1,fit=1,ox=0,oy=0,cur=0,hover=null,raf=0,saveT=0,toastT=0,ready=false,img=null,u32=null,colMap=null,baseCanvas=null,baseCtx=null,rasterKey="",mapRev=0;
 const req=()=>{raf||(raf=requestAnimationFrame(draw))};
+window.pixReq=()=>{rasterKey="";req()};window.pixSay=(t,ms)=>say(t,ms);window.pixGoto=(x,y)=>{scale=Math.max(scale,12);ox=vw/2-(x+.5)*scale;oy=vh/2-(y+.5)*scale;clamp();req()};
 const inMap=q=>q.x>=0&&q.y>=0&&q.x<W&&q.y<H;
 const toPx=p=>({x:Math.floor((p.x-ox)/scale),y:Math.floor((p.y-oy)/scale)});
 const pos=e=>{const r=cv.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top}};
@@ -315,6 +377,7 @@ function draw(){
   ctx.clearRect(0,0,cw,ch);
   ctx.drawImage(baseCanvas,0,0);
   ctx.setTransform(rd,0,0,rd,0,0);
+  if(window.pixTplDraw)window.pixTplDraw(ctx,ox,oy,scale,vw,vh);
   if(scale>=10 && localStorage.getItem("pixtr:showGrid")==="1"){
     const n0=Math.max(0,Math.floor(-ox/scale)),n1=Math.min(W,Math.ceil((vw-ox)/scale)),m0=Math.max(0,Math.floor(-oy/scale)),m1=Math.min(H,Math.ceil((vh-oy)/scale));
     ctx.beginPath();
@@ -457,7 +520,7 @@ const MENU=[
 "-",
 ["user","Kullanıcı Alanı",[["user","Profil",()=>{closeMenu();openUser()}],["axe","Örgütlerim",msg("Örgütler için sunucu gerekir")]]],
 ["search","Ara",()=>{closeMenu();openSearch()}],
-["tpl","Şablonlar",[["tpl","Şablon ekle",msg("Şablonlar yakında")]]],
+["tpl","Şablonlar",()=>{closeMenu();window.openTpl&&window.openTpl()}],
 ["stat","İstatistikler",()=>{closeMenu();openStats("today")}],
 "-",
 ["cog","Ayarlar",()=>{closeMenu();openSettings()}],
@@ -782,5 +845,137 @@ try{
 })();
 </script>
 
+<script>
+(()=>{
+ const $=id=>document.getElementById(id),win=$('tplWin');if(!win||win.dataset.ready)return;win.dataset.ready='1';
+ const W=6144,H=5400,SK='pixtr:tpl:v1',MAXDIM=2048;
+ let S={on:false,small:true,op:40,list:[]};
+ try{const v=JSON.parse(localStorage.getItem(SK)||'null');if(v&&Array.isArray(v.list))S=Object.assign(S,v)}catch(e){}
+ const say=(t,ms)=>{window.pixSay&&window.pixSay(t,ms)};
+ const redraw=()=>{window.pixReq&&window.pixReq()};
+ function save(){try{localStorage.setItem(SK,JSON.stringify(S));return true}catch(e){say('Kaydedilemedi: depolama dolu',3000);return false}}
+ const rt=new Map(); // id -> {canvas,data}
+ function runtime(t){
+  let r=rt.get(t.id);if(r)return r;
+  r={canvas:null,data:null};rt.set(t.id,r);
+  const im=new Image();
+  im.onload=()=>{const c=document.createElement('canvas');c.width=im.naturalWidth;c.height=im.naturalHeight;const g=c.getContext('2d');g.drawImage(im,0,0);r.canvas=c;try{r.data=g.getImageData(0,0,c.width,c.height).data}catch(e){}redraw()};
+  im.src=t.src;return r;
+ }
+ /* tuvale çizim */
+ window.pixTplDraw=(ctx,ox,oy,scale,vw,vh)=>{
+  if(!S.on||!S.list.length)return;
+  const a=Math.min(1,Math.max(0,(Number(S.op)||0)/100));if(!a)return;
+  ctx.imageSmoothingEnabled=false;
+  for(const t of S.list){
+   if(t.vis===false)continue;const r=runtime(t);if(!r.canvas)continue;
+   const x0=ox+t.x*scale,y0=oy+t.y*scale,w=t.w*scale,h=t.h*scale;
+   if(x0>vw||y0>vh||x0+w<0||y0+h<0)continue;
+   if(S.small&&scale>=6&&r.data){
+    const n0=Math.max(0,Math.floor(-x0/scale)),n1=Math.min(t.w,Math.ceil((vw-x0)/scale)),m0=Math.max(0,Math.floor(-y0/scale)),m1=Math.min(t.h,Math.ceil((vh-y0)/scale));
+    const inset=scale*.3,sz=scale*.4;
+    for(let m=m0;m<m1;m++)for(let n=n0;n<n1;n++){
+     const i=(m*t.w+n)*4,al=r.data[i+3];if(!al)continue;
+     ctx.fillStyle='rgba('+r.data[i]+','+r.data[i+1]+','+r.data[i+2]+','+(al/255*a)+')';
+     ctx.fillRect(x0+n*scale+inset,y0+m*scale+inset,sz,sz);
+    }
+   }else{ctx.globalAlpha=a;ctx.drawImage(r.canvas,x0,y0,w,h);ctx.globalAlpha=1}
+  }
+ };
+ /* ayarlar */
+ const on=$('tplOn'),small=$('tplSmall'),op=$('tplOp');
+ function sync(){on.checked=!!S.on;small.checked=!!S.small;op.value=String(S.op)}
+ on.addEventListener('change',()=>{S.on=on.checked;save();redraw()});
+ small.addEventListener('change',()=>{S.small=small.checked;save();redraw()});
+ op.addEventListener('input',()=>{let v=parseInt(op.value,10);if(!isFinite(v))return;S.op=Math.min(100,Math.max(0,v));save();redraw()});
+ op.addEventListener('blur',()=>{op.value=String(S.op)});
+ document.addEventListener('keydown',e=>{if(e.key.toLowerCase()==='t'&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!/input|textarea|select/i.test(document.activeElement.tagName)){S.on=!S.on;save();on.checked=S.on;redraw();say('Overlay '+(S.on?'açık':'kapalı'),1200)}});
+ /* ekleme formu */
+ const form=$('tplForm'),file=$('tplFile'),pick=$('tplPick'),nameI=$('tplName'),xy=$('tplXY'),dim=$('tplDim'),saveB=$('tplSave'),linkA=$('tplLinkA');
+ let cand=null;
+ function renderLink(){
+  linkA.innerHTML='';const a=document.createElement('a');
+  a.textContent=form.classList.contains('open')?'Şablon Eklemekten Vazgeç':'Şablon Ekle';
+  a.addEventListener('click',()=>{form.classList.contains('open')?closeForm():openForm()});linkA.append(a);
+ }
+ function resetForm(){cand=null;file.classList.remove('has');file.style.backgroundImage='';nameI.value='';xy.value='';dim.textContent='N/A';saveB.disabled=true;pick.value=''}
+ function openForm(){resetForm();form.classList.add('open');renderLink()}
+ function closeForm(){form.classList.remove('open');resetForm();renderLink()}
+ file.addEventListener('click',()=>pick.click());
+ $('tplBack').addEventListener('click',resetForm);
+ pick.addEventListener('change',()=>{
+  const f=pick.files&&pick.files[0];if(!f)return;
+  const url=URL.createObjectURL(f),im=new Image();
+  im.onload=()=>{
+   URL.revokeObjectURL(url);
+   const w=im.naturalWidth,h=im.naturalHeight;
+   if(w>MAXDIM||h>MAXDIM){say('Resim çok büyük (en çok '+MAXDIM+'x'+MAXDIM+')',3000);return}
+   const c=document.createElement('canvas');c.width=w;c.height=h;c.getContext('2d').drawImage(im,0,0);
+   const src=c.toDataURL('image/png');
+   if(src.length>1500000){say('Resim çok büyük, daha küçük bir dosya seç',3000);return}
+   cand={src,w,h};dim.textContent=w+'x'+h;file.classList.add('has');file.style.backgroundImage='url('+src+')';saveB.disabled=false;
+   if(!nameI.value)nameI.value=f.name.replace(/\.[^.]+$/,'').slice(0,40);
+  };
+  im.onerror=()=>{URL.revokeObjectURL(url);say('Resim açılamadı',2500)};
+  im.src=url;
+ });
+ function parseXY(v){
+  v=String(v||'').trim();if(!v)return null;
+  const hi=v.indexOf('#');let m;
+  if(hi>=0){m=v.slice(hi+1).split(',').slice(1,3).map(x=>parseInt(x,10))}
+  else{m=(v.match(/-?\d+/g)||[]).slice(0,2).map(Number)}
+  return m.length===2&&m.every(Number.isFinite)?m:null;
+ }
+ saveB.addEventListener('click',()=>{
+  if(!cand)return say('Önce bir resim seç',2000);
+  const c=parseXY(xy.value);if(!c)return say('Kordinatlar geçersiz. Örnek: 120_-80',3000);
+  const t={id:'t'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),name:(nameI.value.trim()||'Şablon').slice(0,40),x:c[0]+(W>>1),y:c[1]+(H>>1),w:cand.w,h:cand.h,src:cand.src,vis:true};
+  S.list.push(t);S.on=true;
+  if(!save()){S.list.pop();return}
+  sync();closeForm();renderList();redraw();say('Şablon eklendi',1800);
+ });
+ /* liste */
+ const list=$('tplList');
+ function renderList(){
+  list.innerHTML='';
+  if(S.list.length){const h=document.createElement('div');h.className='tpl-links';const ex=document.createElement('a');ex.textContent='Şablonları dışa aktar';ex.addEventListener('click',exportAll);h.append(ex);list.append(h)}
+  S.list.forEach(t=>{
+   const it=document.createElement('div');it.className='tpl-item';
+   const th=document.createElement('div');th.className='tpl-th';th.style.backgroundImage='url('+t.src+')';
+   const inf=document.createElement('div');inf.className='tpl-in';const b=document.createElement('b');b.textContent=t.name;const sm=document.createElement('small');sm.textContent=(t.x-(W>>1))+'_'+(t.y-(H>>1))+' · '+t.w+'x'+t.h;inf.append(b,sm);
+   const act=document.createElement('div');act.className='tpl-act';
+   const lab=document.createElement('label');lab.className='tpl-chk';lab.style.position='relative';lab.style.top='0';const cb=document.createElement('input');cb.type='checkbox';cb.checked=t.vis!==false;const sp=document.createElement('span');lab.append(cb,sp);
+   cb.addEventListener('change',()=>{t.vis=cb.checked;save();redraw()});
+   const go=document.createElement('a');go.textContent='Git';go.addEventListener('click',()=>{win.classList.remove('open');win.setAttribute('aria-hidden','true');window.pixGoto&&window.pixGoto(t.x+(t.w>>1),t.y+(t.h>>1))});
+   const del=document.createElement('a');del.textContent='Sil';del.addEventListener('click',()=>{S.list=S.list.filter(x=>x!==t);rt.delete(t.id);save();renderList();redraw()});
+   act.append(lab,go,del);it.append(th,inf,act);list.append(it);
+  });
+ }
+ /* içe / dışa aktar */
+ function exportAll(){
+  const blob=new Blob([JSON.stringify({templates:S.list})],{type:'application/json'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='sablonlar.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+ }
+ const ip=$('tplImportPick');
+ $('tplImport').addEventListener('click',()=>ip.click());
+ ip.addEventListener('change',()=>{
+  const f=ip.files&&ip.files[0];if(!f)return;
+  f.text().then(txt=>{
+   const d=JSON.parse(txt),arr=Array.isArray(d)?d:d.templates;if(!Array.isArray(arr))throw 0;
+   let n=0;
+   for(const t of arr){
+    if(!t||typeof t.src!=='string'||!/^data:image\/(png|jpeg|webp|gif);base64,/.test(t.src))continue;
+    if(![t.x,t.y,t.w,t.h].every(Number.isFinite)||t.w<1||t.h<1||t.w>MAXDIM||t.h>MAXDIM)continue;
+    S.list.push({id:'t'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),name:String(t.name||'Şablon').slice(0,40),x:t.x|0,y:t.y|0,w:t.w|0,h:t.h|0,src:t.src,vis:t.vis!==false});n++;
+   }
+   if(!n)throw 0;
+   save();renderList();redraw();say(n+' şablon içe aktarıldı',2000);
+  }).catch(()=>say('Dosya okunamadı',2500)).finally(()=>{ip.value=''});
+ });
+ window.openTpl=()=>{sync();renderLink();renderList();win.classList.add('open');win.classList.remove('windowed');win.setAttribute('aria-hidden','false')};
+ $('tplClose').addEventListener('click',()=>{win.classList.remove('open');win.setAttribute('aria-hidden','true')});
+ sync();renderLink();renderList();
+})();
+</script>
 </body>
 </html>
