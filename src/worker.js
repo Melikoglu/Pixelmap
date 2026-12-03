@@ -10,6 +10,8 @@ const POOL_MAX = 60;
 const POOL_COST = 3;
 const ONLINE_TTL = 90_000; // istemci 25 sn'de bir ping atar; 90 sn sessiz kalan bağlantı sayılmaz
 const ALLOWED_CHANNELS = new Set(["tr", "en", "int", "art"]);
+const CHAT_PER_MIN = 30;        // hesap başına dakikada en çok mesaj
+const DM_AVATAR_CHARS = 8_000;  // DM listesinde/mesajlarda taşınan en büyük profil resmi
 
 /* ---- hesap kuralları ---- */
 const PBKDF2_ITER = 100_000;
@@ -57,6 +59,16 @@ export class World {
       created_at INTEGER NOT NULL
     )`);
     this.sql.exec("CREATE INDEX IF NOT EXISTS chat_created ON chat(created_at)");
+    // DM'ler ada değil hesap kimliğine bağlanır: ad değişse de konuşma kaybolmaz
+    for (const col of ["sender_id", "recipient_id"]) {
+      try { this.sql.exec(`ALTER TABLE chat ADD COLUMN ${col} INTEGER NOT NULL DEFAULT 0`); } catch { /* sütun zaten var */ }
+    }
+    this.sql.exec("CREATE INDEX IF NOT EXISTS chat_dm ON chat(mode, sender_id, recipient_id)");
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS dm_read (
+      account_id INTEGER NOT NULL, peer_id INTEGER NOT NULL,
+      read_at INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (account_id, peer_id)
+    )`);
     this.sql.exec("CREATE TABLE IF NOT EXISTS color_stats (color INTEGER PRIMARY KEY, n INTEGER NOT NULL DEFAULT 0)");
     this.sql.exec(`CREATE TABLE IF NOT EXISTS accounts (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -85,6 +97,16 @@ export class World {
       this.sql.exec("DROP TABLE IF EXISTS stats");
       this.sql.exec("INSERT INTO meta (k,v) VALUES ('reset_accounts_v2',?)", String(Date.now()));
     }
+    // Tek seferlik göç: kimlik sütunlarından önce yazılmış DM kayıtlarını hesap kimliğine bağla
+    if (!this.sql.exec("SELECT 1 FROM meta WHERE k='chat_ids_v1'").toArray().length) {
+      const byKey = new Map(this.sql.exec("SELECT id,name FROM accounts").toArray().map(a => [skeleton(a.name), a.id]));
+      const old = this.sql.exec("SELECT id,sender,recipient FROM chat WHERE sender_id=0 OR recipient_id=0 LIMIT 2000").toArray();
+      for (const r of old) {
+        const sid = byKey.get(skeleton(r.sender)) || 0, rid = byKey.get(skeleton(r.recipient)) || 0;
+        if (sid || rid) this.sql.exec("UPDATE chat SET sender_id=?, recipient_id=? WHERE id=?", sid, rid, r.id);
+      }
+      this.sql.exec("INSERT INTO meta (k,v) VALUES ('chat_ids_v1',?)", String(Date.now()));
+    }
   }
 
   /* ================= HTTP ================= */
@@ -94,7 +116,7 @@ export class World {
     if (path === "/api/health") return Response.json({ ok: true, service: "pixelmap-world" });
     if (path === "/api/online") return Response.json({ online: this.onlineCount() });
     if (path === "/api/stats" && request.method === "GET") return this.statsResponse();
-    if (path === "/api/snapshot" && request.method === "GET") return Response.json(this.snapshot(""));
+    if (path === "/api/snapshot" && request.method === "GET") return Response.json(this.snapshot(null));
     if (path.startsWith("/api/")) {
       try { return await this.account(request, path); }
       catch (e) { return json({ error: "Sunucu hatası, tekrar dene" }, 500); }
@@ -141,6 +163,7 @@ export class World {
     const acc = auth.account;
 
     if (path === "/api/me" && request.method === "GET") return json({ account: this.profile(acc) });
+    if (path === "/api/dms" && request.method === "GET") return json({ dms: this.dmList(acc) });
     if (!isPost) return json({ error: "Bulunamadı" }, 404);
 
     if (path === "/api/logout") {
@@ -192,6 +215,21 @@ export class World {
       this.sql.exec("DELETE FROM sessions WHERE account_id=?", acc.id);
       this.sql.exec("DELETE FROM accounts WHERE id=?", acc.id);
       this.dropSockets(s => s.accountId === acc.id, false);
+      return json({ ok: true });
+    }
+    if (path === "/api/dm/history") {
+      const peer = Number.isInteger(Number(body.peerId)) && Number(body.peerId) > 0 ? this.accountById(Number(body.peerId)) : null;
+      if (!peer) return json({ error: "Kullanıcı bulunamadı" }, 404);
+      this.dmMarkRead(acc, peer.id);
+      return json({
+        peer: { id: peer.id, name: peer.name, avatar: peer.avatar || "" },
+        messages: this.dmHistory(acc, peer.id)
+      });
+    }
+    if (path === "/api/dm/read") {
+      const peerId = Number(body.peerId);
+      if (!Number.isInteger(peerId) || peerId <= 0) return json({ error: "Geçersiz istek" }, 400);
+      this.dmMarkRead(acc, peerId);
       return json({ ok: true });
     }
     if (path === "/api/avatar") {
@@ -333,13 +371,14 @@ export class World {
   }
 
   /* ================= WebSocket ================= */
-  snapshot(username) {
+  snapshot(acc) {
     const pixels = this.sql.exec("SELECT x,y,color FROM pixels").toArray().map(r => [r.x, r.y, r.color]);
-    const rows = this.sql.exec("SELECT payload,sender,recipient,mode FROM chat ORDER BY created_at DESC LIMIT 150").toArray();
+    const rows = this.sql.exec(
+      "SELECT payload,mode,sender_id,recipient_id FROM chat ORDER BY created_at DESC LIMIT 400").toArray();
     const messages = rows.reverse()
-      .filter(r => r.mode === "public" || (username && (r.sender === username || r.recipient === username)))
-      .map(r => JSON.parse(r.payload));
-    return { pixels, messages };
+      .filter(r => r.mode === "public" || (acc && (r.sender_id === acc.id || r.recipient_id === acc.id)))
+      .map(r => safeParse(r.payload)).filter(Boolean);
+    return { pixels, messages, dms: acc ? this.dmList(acc) : [] };
   }
 
   // Mesajlar soket başına sırayla işlenir (auth beklerken sonraki mesajlar araya girmesin)
@@ -374,7 +413,7 @@ export class World {
       ws.serializeAttachment(att);
       try {
         ws.send(JSON.stringify({ type: "auth", ok: !!found, invalid: tokenGiven && !found, name: att.username }));
-        ws.send(JSON.stringify({ type: "snapshot", ...this.snapshot(att.username), online: this.onlineCount() }));
+        ws.send(JSON.stringify({ type: "snapshot", ...this.snapshot(found ? found.account : null), online: this.onlineCount() }));
       } catch { /* closed socket */ }
       this.broadcastOnline();
       return;
@@ -396,4 +435,238 @@ export class World {
       if (prev && prev.color === color) {
         try { ws.send(JSON.stringify({ type: "pixel", pixel: { x, y, color, user: username, at: now } })); } catch { /* closed socket */ }
         return;
-                            }
+      }
+
+      // Piksel hakkı sunucuda tutulur: yeniden bağlanarak veya tarayıcı verisiyle doldurulamaz
+      const pool = Math.min(POOL_MAX, acc.pool + Math.max(0, now - acc.pool_at) / 1000);
+      if (pool < POOL_COST) return;
+      this.sql.exec("UPDATE accounts SET pool=?, pool_at=? WHERE id=?", pool - POOL_COST, now, acc.id);
+      const today = dayKey(now);
+      if (acc.day === today) this.sql.exec("UPDATE accounts SET total=total+1, day_n=day_n+1 WHERE id=?", acc.id);
+      else this.sql.exec("UPDATE accounts SET total=total+1, day=?, day_n=1 WHERE id=?", today, acc.id);
+      this.sql.exec(
+        `INSERT INTO pixels (x,y,color,username,updated_at) VALUES (?,?,?,?,?)
+         ON CONFLICT(x,y) DO UPDATE SET color=excluded.color, username=excluded.username, updated_at=excluded.updated_at`,
+        x, y, color, username, now);
+      if (prev && prev.color !== color) this.sql.exec("UPDATE color_stats SET n=MAX(0,n-1) WHERE color=?", prev.color);
+      if (!prev || prev.color !== color) {
+        this.sql.exec("INSERT INTO color_stats (color,n) VALUES (?,1) ON CONFLICT(color) DO UPDATE SET n=n+1", color);
+      }
+      this.broadcast({ type: "pixel", pixel: { x, y, color, user: username, at: now } });
+      return;
+    }
+
+    if (data.type === "chat") {
+      this.chat(att, data.message, ws);
+      return;
+    }
+  }
+
+  webSocketClose(ws) {
+    this.queues.delete(ws);
+    this.lastChat.delete(ws);
+    this.broadcastOnline();
+  }
+
+  webSocketError(ws) {
+    try { ws.close(); } catch { /* zaten kapalı */ }
+  }
+
+  /* ================= sohbet ================= */
+  // Genel sohbet: herkese (giriş yapmış) yayınlanır.
+  // DM: hem gönderenin hem alıcının tüm açık sekme/cihazlarına gönderilir, ikisinin de DM kutusuna yazılır.
+  chat(att, raw, ws) {
+    if (!raw || typeof raw !== "object") return;
+    const acc = this.accountById(att.accountId);
+    if (!acc) return;
+    const now = Date.now();
+    const key = "ch:" + acc.id;
+    if (this.blocked(key, CHAT_PER_MIN)) {
+      try { ws.send(JSON.stringify({ type: "chat-error", error: "Çok hızlı yazıyorsun, biraz bekle" })); } catch { /* kapalı soket */ }
+      return;
+    }
+    const mode = raw.mode === "dm" ? "dm" : "public";
+    let text = typeof raw.text === "string" ? raw.text.replace(/\s+$/, "") : "";
+    if (text.length > MAX_CHAT_TEXT) text = text.slice(0, MAX_CHAT_TEXT);
+    let image = "";
+    if (typeof raw.image === "string" && raw.image) {
+      if (raw.image.length > MAX_IMAGE_CHARS || !DATA_IMG.test(raw.image)) return;
+      image = raw.image;
+    }
+    if (!text.trim() && !image) return;
+    let channel = "dm", target = null;
+    if (mode === "public") {
+      channel = ALLOWED_CHANNELS.has(raw.channel) ? raw.channel : "tr";
+    } else {
+      const byId = Number(raw.toId);
+      const byName = skeleton(String(raw.to ?? "").normalize("NFC").trim());
+      target = Number.isInteger(byId) && byId > 0
+        ? this.sql.exec("SELECT id,name FROM accounts WHERE id=?", byId).toArray()[0]
+        : (byName ? this.sql.exec("SELECT id,name FROM accounts WHERE name_key=?", byName).toArray()[0] : null);
+      if (!target || target.id === acc.id) {
+        const error = target ? "Kendine DM gönderemezsin" : "Kullanıcı bulunamadı";
+        try { ws.send(JSON.stringify({ type: "chat-error", error })); } catch { /* kapalı soket */ }
+        return;
+      }
+    }
+    const reply = typeof raw.reply === "string" ? raw.reply.slice(0, 240) : "";
+    const msg = {
+      id: randHex(8), mode, channel,
+      user: acc.name, fromId: acc.id,
+      to: target ? target.name : "", toId: target ? target.id : 0,
+      avatar: acc.avatar && acc.avatar.length <= DM_AVATAR_CHARS ? acc.avatar : "",
+      time: clock(now), at: now, text, image, reply
+    };
+    this.fail(key, 60_000);
+    this.sql.exec(
+      "INSERT INTO chat (id,mode,channel,sender,recipient,payload,created_at,sender_id,recipient_id) VALUES (?,?,?,?,?,?,?,?,?)",
+      msg.id, mode, channel, acc.name, msg.to, JSON.stringify(msg), now, acc.id, msg.toId);
+    if (mode === "public") this.broadcast({ type: "chat", message: msg }, true);
+    else this.sendToAccounts([acc.id, msg.toId], { type: "chat", message: msg });
+  }
+
+  dmReadAt(accountId, peerId) {
+    const r = this.sql.exec("SELECT read_at FROM dm_read WHERE account_id=? AND peer_id=?", accountId, peerId).toArray()[0];
+    return r ? r.read_at : 0;
+  }
+
+  // DM kutusu: konuşulan kişiler, profil adı/resmi, son mesaj ve okunmamış sayısı
+  dmList(acc) {
+    const rows = this.sql.exec(
+      `SELECT payload, created_at, sender_id, recipient_id FROM chat
+       WHERE mode='dm' AND (sender_id=? OR recipient_id=?)
+       ORDER BY created_at DESC LIMIT 600`, acc.id, acc.id).toArray();
+    const read = new Map(this.sql.exec("SELECT peer_id, read_at FROM dm_read WHERE account_id=?", acc.id).toArray()
+      .map(r => [r.peer_id, r.read_at]));
+    const out = new Map();
+    for (const r of rows) {
+      const peerId = r.sender_id === acc.id ? r.recipient_id : r.sender_id;
+      if (!peerId || peerId === acc.id) continue;
+      let e = out.get(peerId);
+      if (!e) {
+        const p = this.accountById(peerId);
+        const m = safeParse(r.payload) || {};
+        e = {
+          id: peerId,
+          name: p ? p.name : (m.user || "Kullanıcı"),
+          avatar: p && p.avatar && p.avatar.length <= DM_AVATAR_CHARS ? p.avatar : "",
+          last: m.text || (m.image ? "Resim" : ""), at: r.created_at, unread: 0
+        };
+        out.set(peerId, e);
+      }
+      if (r.recipient_id === acc.id && r.created_at > (read.get(peerId) || 0)) e.unread++;
+    }
+    return [...out.values()].sort((a, b) => b.at - a.at);
+  }
+
+  dmHistory(acc, peerId) {
+    const rows = this.sql.exec(
+      `SELECT payload FROM chat WHERE mode='dm'
+       AND ((sender_id=? AND recipient_id=?) OR (sender_id=? AND recipient_id=?))
+       ORDER BY created_at DESC LIMIT 120`, acc.id, peerId, peerId, acc.id).toArray();
+    return rows.reverse().map(r => safeParse(r.payload)).filter(Boolean);
+  }
+
+  dmMarkRead(acc, peerId) {
+    if (!Number.isInteger(peerId) || peerId <= 0) return;
+    this.sql.exec(
+      `INSERT INTO dm_read (account_id, peer_id, read_at) VALUES (?,?,?)
+       ON CONFLICT(account_id, peer_id) DO UPDATE SET read_at=excluded.read_at`,
+      acc.id, peerId, Date.now());
+  }
+
+  /* ---- bağlantı yardımcıları ---- */
+  onlineCount() {
+    const now = Date.now();
+    let n = 0;
+    this.eachSocket((ws, a) => { if (a.init && a.accountId && now - (a.lastSeen || 0) < ONLINE_TTL) n++; });
+    return n;
+  }
+  broadcast(packet, authedOnly) {
+    const s = JSON.stringify(packet);
+    for (const ws of this.ctx.getWebSockets()) {
+      if (authedOnly) {
+        let a = null;
+        try { a = ws.deserializeAttachment(); } catch { /* ignore */ }
+        if (!a || !a.accountId) continue;
+      }
+      try { ws.send(s); } catch { /* kapalı soket */ }
+    }
+  }
+  broadcastOnline() { this.broadcast({ type: "online", count: this.onlineCount() }); }
+  sendToAccounts(ids, packet) {
+    const want = new Set(ids.filter(Boolean));
+    if (!want.size) return;
+    const s = JSON.stringify(packet);
+    this.eachSocket((ws, a) => {
+      if (a.accountId && want.has(a.accountId)) { try { ws.send(s); } catch { /* kapalı soket */ } }
+    });
+  }
+}
+
+/* ================= yardımcılar ================= */
+function json(obj, status) {
+  return new Response(JSON.stringify(obj), {
+    status: status || 200,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
+  });
+}
+function safeParse(s) { try { return JSON.parse(s); } catch { return null; } }
+function bytesToHex(a) { let s = ""; for (const b of a) s += b.toString(16).padStart(2, "0"); return s; }
+function hexToBytes(h) { const a = new Uint8Array(h.length >> 1); for (let i = 0; i < a.length; i++) a[i] = parseInt(h.substr(i * 2, 2), 16); return a; }
+function randHex(n) { const a = new Uint8Array(n); crypto.getRandomValues(a); return bytesToHex(a); }
+
+// Türkçe karakterleri sadeleştirir: "Şükrü" ile "sukru" aynı hesabı gösterir
+function skeleton(name) {
+  return String(name ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+    .replace(/ç/g, "c").replace(/ğ/g, "g").replace(/ı/g, "i")
+    .replace(/ö/g, "o").replace(/ş/g, "s").replace(/ü/g, "u")
+    .replace(/\s+/g, "");
+}
+
+function validateName(name) {
+  if (typeof name !== "string" || !NAME_FORMAT.test(name)) return "Kullanıcı adı 3-16 karakter olmalı (harf, rakam, _ . -)";
+  if (!NAME_EDGE.test(name)) return "Kullanıcı adı harf veya rakamla başlayıp bitmeli";
+  return "";
+}
+
+function validatePassword(pw, name) {
+  if (typeof pw !== "string" || pw.length < 8) return "Parola en az 8 karakter olmalı";
+  if (pw.length > 200) return "Parola en çok 200 karakter olabilir";
+  if (!/[A-Za-zÇĞİÖŞÜçğıöşü]/.test(pw) || !/[0-9]/.test(pw)) return "Parola harf ve rakam içermeli";
+  if (COMMON_PASSWORDS.has(pw.toLowerCase())) return "Bu parola çok yaygın, başka bir parola seç";
+  if (name && skeleton(pw) === skeleton(name)) return "Parola kullanıcı adıyla aynı olamaz";
+  return "";
+}
+
+async function sha256hex(s) {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+  return bytesToHex(new Uint8Array(d));
+}
+
+async function hashPassword(pw, salt) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(pw), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", salt: hexToBytes(salt), iterations: PBKDF2_ITER, hash: "SHA-256" }, key, 256);
+  return bytesToHex(new Uint8Array(bits));
+}
+
+async function verifyPassword(pw, salt, hash) {
+  const h = await hashPassword(pw, salt);
+  if (typeof hash !== "string" || h.length !== hash.length) return false;
+  let r = 0;
+  for (let i = 0; i < h.length; i++) r |= h.charCodeAt(i) ^ hash.charCodeAt(i);
+  return r === 0;
+}
+
+const TR_DAY = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Istanbul", year: "numeric", month: "2-digit", day: "2-digit" });
+const TR_CLOCK = new Intl.DateTimeFormat("tr-TR", { timeZone: "Europe/Istanbul", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+function dayKey(ts) { return TR_DAY.format(new Date(ts)); }
+function clock(ts) { return TR_CLOCK.format(new Date(ts)); }
+
+// Oturum süresi: kayıt 30 gün, girişte seçilen süre; "oturum boyunca" 12 saat
+function sessionDays(keep) {
+  const n = Number(keep);
+  if (n === 30 || n === 7 || n === 1) return n;
+  return 0.5;
+}
