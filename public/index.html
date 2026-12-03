@@ -588,7 +588,7 @@ const MEDAL_META={bronze:{label:'Bronz Madalya',icon:'🥉',threshold:500},silve
 function medalKey(m){return typeof m==='string'?m:(m&&typeof m==='object'?m.key||m.tier||'':'')}
 function medalForTotal(n){n=Number(n)||0;return n>=4000?'obsidian':n>=3000?'diamond':n>=2000?'gold':n>=1000?'silver':n>=500?'bronze':''}
 function medalHtml(m){const k=medalKey(m),d=MEDAL_META[k];return d?'<span class="rank-medal medal-'+k+'" title="'+d.label+' · '+d.threshold+' piksel" aria-label="'+d.label+'">'+d.icon+'</span>':''}
-window.pixelMedalHtml=medalHtml;
+window.pixelMedalHtml=medalHtml;window.pixelMedalForTotal=medalForTotal;
 async function api(path,body){
   const h={"content-type":"application/json"},t=getTok();if(t)h.authorization="Bearer "+t;
   try{const r=await fetch(path,{method:body===undefined?"GET":"POST",headers:h,body:body===undefined?undefined:JSON.stringify(body)});const d=await r.json().catch(()=>({}));return{ok:r.ok,status:r.status,d}}
@@ -873,7 +873,7 @@ try{
    const pal=window.PIXEL_COLORS||[];
    items=(cache.colors||[]).filter(c=>pal[c.color]&&c.n>0).sort((a,b)=>b.n-a.n).map(c=>({hex:pal[c.color],name:pal[c.color].toUpperCase(),value:c.n}));
   }else{
-   items=(cache.players||[]).map(p=>({name:p.name,value:Number(view==='today'?p.today:p.total)||0})).filter(p=>p.value>0).sort((a,b)=>b.value-a.value);
+   items=(cache.players||[]).map(p=>({name:p.name,total:Number(p.total)||0,value:Number(view==='today'?p.today:p.total)||0})).filter(p=>p.value>0).sort((a,b)=>b.value-a.value);
   }
   if(!items.length){note('Henüz istatistik yok');return}
   items.forEach((a,i)=>{
@@ -881,6 +881,7 @@ try{
    const name=document.createElement('div');name.className='stats-td';
    if(a.hex){const sw=document.createElement('span');sw.style.cssText='display:inline-block;width:20px;height:20px;flex:none;margin-right:8px;border:1px solid #000;background:'+a.hex;name.append(sw)}
    name.append(document.createTextNode(a.name));
+   const earned=window.pixelMedalHtml&&window.pixelMedalHtml(window.pixelMedalForTotal&&window.pixelMedalForTotal(a.total));if(earned)name.insertAdjacentHTML('beforeend',earned);
    const val=document.createElement('div');val.className='stats-td';val.textContent=fmt(a.value);
    table.append(rank,name,val);
   });
@@ -926,6 +927,10 @@ try{
  let channel='tr', mode='public', dmPeer=null, reply=null, selected=null;
  const messages=[], seen=new Set(), convs=new Map(), loaded=new Set();
  let seq=0; // ayni milisaniyede gelen mesajlarda sira korunsun
+ let medalTotals=new Map();
+ async function refreshMedalTotals(){try{const r=await fetch('/api/stats',{cache:'no-store'});if(!r.ok)return;const d=await r.json();if(!Array.isArray(d.players))return;medalTotals=new Map(d.players.map(p=>[String(p.name||'').toLowerCase(),Number(p.total)||0]));if(root.classList.contains('open'))render()}catch(e){}}
+ function medalForMessage(m){if(m.medal)return m.medal;const total=medalTotals.get(String(m.user||'').toLowerCase());return total&&window.pixelMedalForTotal?window.pixelMedalForTotal(total):null}
+ refreshMedalTotals();setInterval(refreshMedalTotals,60000);
 
  const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  function renderText(value){
@@ -1066,7 +1071,7 @@ try{
    const row=document.createElement('div');row.className='ch-message';row.dataset.mid=String(m.id);
    const av=isImg(m.avatar)?'<img src="'+esc(m.avatar)+'" alt="">':esc((String(m.user||'?').trim()[0]||'?').toUpperCase());
    const im=isImg(m.image)?'<img class="ch-image" src="'+esc(m.image)+'" alt="Gönderilen resim" loading="lazy">':'';
-   row.innerHTML='<div class="ch-avatar">'+av+'</div><div class="ch-message-main"><div class="ch-userline"><span class="ch-uchip"><img class="ch-flag" src="'+flag+'" alt=""><span class="ch-username" style="color:'+ncol(m.user)+'">'+esc(m.user)+'</span>'+((window.pixelMedalHtml&&window.pixelMedalHtml(m.medal))||'')+'</span><span class="ch-colon">:</span></div><div class="ch-body">'+(m.reply?'<small class="ch-replyref">↪ '+esc(m.reply)+'</small>':'')+(m.text?'<span class="ch-text">'+renderText(m.text)+'</span>':'')+im+'</div></div><div class="ch-time">'+esc(m.time||now())+'</div>';
+   row.innerHTML='<div class="ch-avatar">'+av+'</div><div class="ch-message-main"><div class="ch-userline"><span class="ch-uchip"><img class="ch-flag" src="'+flag+'" alt=""><span class="ch-username" style="color:'+ncol(m.user)+'">'+esc(m.user)+'</span>'+((window.pixelMedalHtml&&window.pixelMedalHtml(medalForMessage(m)))||'')+'</span><span class="ch-colon">:</span></div><div class="ch-body">'+(m.reply?'<small class="ch-replyref">↪ '+esc(m.reply)+'</small>':'')+(m.text?'<span class="ch-text">'+renderText(m.text)+'</span>':'')+im+'</div></div><div class="ch-time">'+esc(m.time||now())+'</div>';
    row.addEventListener('click',e=>{
     const loc=e.target.closest&&e.target.closest('.ch-location');
     if(loc){
@@ -1417,7 +1422,7 @@ try{
   {key:'obsidian',name:'Obsidyen Madalya',threshold:4000,desc:'Toplam 4.000 piksel eşiğine ulaşan en üst rütbe.'}
  ];
  const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
- async function load(){body.innerHTML='<div class="medals-loading">Madalyalar yükleniyor…</div>';try{const r=await fetch('/api/medals',{cache:'no-store'});if(!r.ok)throw Error();const d=await r.json(),tiers=Array.isArray(d.medals)?d.medals:[];body.replaceChildren();for(const def of defs){const tier=tiers.find(x=>x.key===def.key)||{},owners=Array.isArray(tier.owners)?tier.owners:[];const card=document.createElement('section');card.className='medal-card';const head=document.createElement('div');head.className='medal-card-head';head.innerHTML=(window.pixelMedalHtml?window.pixelMedalHtml(def.key):'')+esc(def.name);const desc=document.createElement('div');desc.className='medal-card-desc';desc.textContent=def.desc;const count=document.createElement('div');count.className='medal-card-count';count.textContent='Gerekli toplam: '+def.threshold.toLocaleString('tr-TR')+' piksel · Sahip: '+owners.length;const list=document.createElement('div');list.className='medal-owner-list';if(!owners.length){const empty=document.createElement('span');empty.className='medal-owner';empty.textContent='Henüz bu madalyaya sahip oyuncu yok';list.append(empty)}else for(const owner of owners){const tag=document.createElement('span');tag.className='medal-owner';tag.textContent=owner.name+' · '+Number(owner.total||0).toLocaleString('tr-TR');list.append(tag)}card.append(head,desc,count,list);body.append(card)}}catch(e){body.innerHTML='<div class="medals-loading">Madalya listesi yüklenemedi. Tekrar açıp deneyebilirsin.</div>'}}
+ async function load(){body.innerHTML='<div class="medals-loading">Madalya ve toplam piksel istatistikleri yükleniyor…</div>';let tiers=[],source='madalya kayıtları';try{const r=await fetch('/api/medals',{cache:'no-store'});if(!r.ok)throw Error();const d=await r.json();if(!Array.isArray(d.medals))throw Error();tiers=d.medals}catch(e){source='istatistikler';try{const r=await fetch('/api/stats',{cache:'no-store'});if(!r.ok)throw Error();const d=await r.json(),players=Array.isArray(d.players)?d.players:[];tiers=defs.map(def=>({key:def.key,owners:players.filter(p=>Number(p.total)>=def.threshold).map(p=>({name:p.name,total:Number(p.total)||0}))}))}catch(e){tiers=defs.map(def=>({key:def.key,owners:[]}));source='eşik bilgileri'}}body.replaceChildren();if(source==='eşik bilgileri'){const note=document.createElement('div');note.className='medals-loading';note.textContent='İstatistik servisine ulaşılamadı. Madalya eşikleri aşağıda gösteriliyor; kullanıcı listesini görmek için bağlantıyı yenileyip tekrar aç.';body.append(note)}for(const def of defs){const tier=tiers.find(x=>x.key===def.key)||{},owners=Array.isArray(tier.owners)?tier.owners:[];const card=document.createElement('section');card.className='medal-card';const head=document.createElement('div');head.className='medal-card-head';head.innerHTML=(window.pixelMedalHtml?window.pixelMedalHtml(def.key):'')+esc(def.name);const desc=document.createElement('div');desc.className='medal-card-desc';desc.textContent=def.desc;const count=document.createElement('div');count.className='medal-card-count';count.textContent='Gerekli toplam: '+def.threshold.toLocaleString('tr-TR')+' piksel · Sahip: '+owners.length+(source==='istatistikler'?' · istatistiklerden hesaplandı':'');const list=document.createElement('div');list.className='medal-owner-list';if(!owners.length){const empty=document.createElement('span');empty.className='medal-owner';empty.textContent='Henüz bu madalyaya sahip oyuncu yok';list.append(empty)}else for(const owner of owners){const tag=document.createElement('span');tag.className='medal-owner';tag.textContent=owner.name+' · '+Number(owner.total||0).toLocaleString('tr-TR');list.append(tag)}card.append(head,desc,count,list);body.append(card)}}
  window.openMedals=()=>{panel.classList.add('open');panel.classList.remove('windowed');panel.setAttribute('aria-hidden','false');load()};
  document.getElementById('medalsClose').addEventListener('click',()=>{panel.classList.remove('open');panel.setAttribute('aria-hidden','true')});document.getElementById('medalsWindow').addEventListener('click',()=>panel.classList.toggle('windowed'));
 })();
