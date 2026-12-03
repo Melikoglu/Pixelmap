@@ -5,9 +5,9 @@ const MAX_AVATAR_CHARS = 30_000;
 const DATA_IMG = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+\/]+={0,2}$/;
 // Piksel hakkı: en çok 60 sn birikir, saniyede 1 birim. Artık hesap başına SUNUCUDA tutulur
 // (yeniden bağlanarak veya tarayıcı verisiyle hak doldurulamaz).
-// İstemci piksel başına 4 sn harcar; sunucu 3 sn ister ki küçük saat farkları pikseli düşürmesin.
+// Normal piksel maliyeti istemci ve sunucuda eşit: 4 saniye.
 const POOL_MAX = 60;
-const POOL_COST = 3;
+const POOL_COST = 4;
 const ONLINE_TTL = 90_000; // istemci 25 sn'de bir ping atar; 90 sn sessiz kalan bağlantı sayılmaz
 const ALLOWED_CHANNELS = new Set(["tr", "en", "int", "art"]);
 const CHAT_PER_MIN = 30;        // hesap başına dakikada en çok mesaj
@@ -15,6 +15,18 @@ const CHAT_SPAM_COUNT = 10;
 const CHAT_SPAM_WINDOW = 10_000;
 const CHAT_MUTE_MS = 5 * 60_000;
 const DM_AVATAR_CHARS = 8_000;  // DM listesinde/mesajlarda taşınan en büyük profil resmi
+const MEDAL_TIERS = [
+  { key: "bronze", name: "Bronze", threshold: 500 },
+  { key: "silver", name: "Silver", threshold: 1000 },
+  { key: "gold", name: "Gold", threshold: 2000 },
+  { key: "diamond", name: "Diamond", threshold: 3000 },
+  { key: "obsidian", name: "Obsidian", threshold: 4000 }
+];
+
+function medalFor(total) {
+  const n = Number(total) || 0;
+  return [...MEDAL_TIERS].reverse().find(tier => n >= tier.threshold)?.key || null;
+}
 
 /* ---- hesap kuralları ---- */
 const PBKDF2_ITER = 100_000;
@@ -23,12 +35,29 @@ const SESSION_MAX = 8;                              // hesap başına en çok 8 
 const BOOSTER_TZ = "Europe/Istanbul";
 
 function boosterClock(now = Date.now()) {
-  const parts = new Intl.DateTimeFormat("en-GB", { timeZone: BOOSTER_TZ, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(now);
+  const parts = new Intl.DateTimeFormat("en-GB", { timeZone: BOOSTER_TZ, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(now);
   const get = type => Number(parts.find(p => p.type === type)?.value || 0);
-  return { hour: get("hour"), minute: get("minute") };
+  return { hour: get("hour"), minute: get("minute"), day: `${get("year")}-${String(get("month")).padStart(2, "0")}-${String(get("day")).padStart(2, "0")}` };
+}
+function twoSecondHours(day) {
+  let seed = 2166136261;
+  for (let i = 0; i < day.length; i++) seed = Math.imul(seed ^ day.charCodeAt(i), 16777619) >>> 0;
+  const hours = Array.from({ length: 24 }, (_, i) => i);
+  for (let i = hours.length - 1; i > 0; i--) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    const j = seed % (i + 1);
+    [hours[i], hours[j]] = [hours[j], hours[i]];
+  }
+  return hours.slice(0, 3);
+}
+function isTwoSecondHour(now = Date.now()) {
+  const { hour, day } = boosterClock(now);
+  return twoSecondHours(day).includes(hour);
 }
 function pixelCostAt(now = Date.now()) {
-  return boosterClock(now).minute < 5 ? 1 : POOL_COST;
+  const { minute, day, hour } = boosterClock(now);
+  if (minute < 5) return 1;
+  return twoSecondHours(day).includes(hour) ? 2 : POOL_COST;
 }
 const LOGIN_FAILS_PER_ACCOUNT = 6;                  // 15 dk içinde
 const LOGIN_FAILS_PER_IP = 20;                      // 15 dk içinde
@@ -161,8 +190,13 @@ export class World {
     if (minute === 55) this.announceSystemToAllChannels("Pixel Booster etkinliği 5 dakika sonra başlayacak! Her piksel 1 saniyede bir hazır olacak.", now);
     else if (minute === 57) this.announceSystemToAllChannels("Pixel Booster etkinliğinin başlamasına 3 dakika kaldı!", now);
     else if (minute === 59) this.announceSystemToAllChannels("Pixel Booster etkinliğinin başlamasına 1 dakika kaldı!", now);
-    else if (minute === 0) this.announceSystemToAllChannels("Pixel Booster başladı! Önümüzdeki 5 dakika boyunca piksel maliyeti 1 saniye.", now);
-    else if (minute === 5) this.announceSystemToAllChannels("Pixel Booster sona erdi. Normal piksel süresi yeniden aktif.", now);
+    else if (minute === 0) {
+      this.announceSystemToAllChannels("Pixel Booster başladı! Önümüzdeki 5 dakika boyunca piksel maliyeti 1 saniye.", now);
+      if (isTwoSecondHour(now)) this.announceSystemToAllChannels("Bugünün 2 saniyelik saatlerinden biri başladı. İlk 5 dakikada Pixel Booster nedeniyle maliyet 1 saniye; Booster bitince bu saatin kalanında 2 saniye olacak.", now);
+    }
+    else if (minute === 5) this.announceSystemToAllChannels(isTwoSecondHour(now)
+      ? "Pixel Booster sona erdi. Bu saatin kalanında piksel maliyeti 2 saniye."
+      : "Pixel Booster sona erdi. Normal piksel maliyeti 4 saniye.", now);
     await this.ctx.storage.setAlarm(Math.floor(now / 60_000) * 60_000 + 60_250);
   }
 
@@ -173,6 +207,7 @@ export class World {
     if (path === "/api/health") return Response.json({ ok: true, service: "pixelmap-world" });
     if (path === "/api/online") return Response.json({ online: this.onlineCount() });
     if (path === "/api/stats" && request.method === "GET") return this.statsResponse();
+    if (path === "/api/medals" && request.method === "GET") return this.medalsResponse();
     if (path === "/api/snapshot" && request.method === "GET") return Response.json(this.snapshot(null));
     if (path.startsWith("/api/")) {
       try { return await this.account(request, path); }
@@ -201,6 +236,18 @@ export class World {
     players.sort((a, b) => b.total - a.total);
     const colors = this.sql.exec("SELECT color,n FROM color_stats ORDER BY n DESC").toArray().map(r => ({ color: r.color, n: r.n }));
     return json({ players: players.slice(0, 500), colors });
+  }
+
+  medalsResponse() {
+    const accounts = this.sql.exec(`SELECT a.id,a.name,a.total FROM accounts a WHERE a.total>=? ORDER BY a.total DESC,a.name COLLATE NOCASE`, MEDAL_TIERS[0].threshold).toArray()
+      .map(account => ({ ...account, displayName: this.displayName(account.id, account.name) }));
+    const medals = MEDAL_TIERS.map(tier => ({
+      key: tier.key, name: tier.name, threshold: tier.threshold,
+      owners: accounts.filter(account => account.total >= tier.threshold).map(account => ({
+        name: account.displayName, total: account.total, medal: tier.key
+      }))
+    }));
+    return json({ medals });
   }
 
   async account(request, path) {
@@ -497,7 +544,7 @@ export class World {
     const rankToday = 1 + this.sql.exec("SELECT COUNT(*) c FROM accounts WHERE day=? AND day_n>?", today, todayN).toArray()[0].c;
     return {
       id: acc.id, name: acc.name, displayName: this.displayName(acc.id, acc.name), avatar: acc.avatar || "",
-      total: acc.total, today: todayN, rankTotal, rankToday,
+      total: acc.total, medal: medalFor(acc.total), today: todayN, rankTotal, rankToday,
       renameIn: Math.max(0, (acc.renamed_at || 0) + NAME_CHANGE_COOLDOWN - Date.now())
     };
   }
@@ -573,8 +620,14 @@ export class World {
       "SELECT payload,mode,sender_id,recipient_id FROM chat ORDER BY created_at DESC LIMIT 400").toArray();
     const messages = rows.reverse()
       .filter(r => r.mode === "public" || (acc && (r.sender_id === acc.id || r.recipient_id === acc.id)))
-      .map(r => safeParse(r.payload)).filter(Boolean);
+      .map(r => this.messageWithMedal(safeParse(r.payload))).filter(Boolean);
     return { pixels, messages, dms: acc ? this.dmList(acc) : [] };
+  }
+
+  messageWithMedal(message) {
+    if (!message) return message;
+    const sender = message.fromId ? this.accountById(message.fromId) : null;
+    return { ...message, medal: sender ? medalFor(sender.total) : null };
   }
 
   // Mesajlar soket başına sırayla işlenir (auth beklerken sonraki mesajlar araya girmesin)
@@ -737,6 +790,7 @@ export class World {
     const msg = {
       id: randHex(8), mode, channel,
       user: this.displayName(acc.id, acc.name), fromId: acc.id,
+      medal: medalFor(acc.total),
       to: target ? this.displayName(target.id, target.name) : "", toId: target ? target.id : 0,
       avatar: acc.avatar && acc.avatar.length <= DM_AVATAR_CHARS ? acc.avatar : "",
       time: clock(now), at: now, text, image, reply
@@ -758,7 +812,7 @@ export class World {
 
   announceChatMute(username, channel, now) {
     const msg = { id: randHex(8), mode: "public", channel: ALLOWED_CHANNELS.has(channel) ? channel : "tr",
-      user: "Sistem", fromId: 0, to: "", toId: 0, avatar: "", time: clock(now), at: now,
+      user: "Sistem", fromId: 0, medal: null, to: "", toId: 0, avatar: "", time: clock(now), at: now,
       text: username + " adlı kullanıcı 10 saniyede 10 mesaj gönderdiği için 5 dakika susturuldu.", image: "", reply: "", system: true };
     this.sql.exec("INSERT INTO chat (id,mode,channel,sender,recipient,payload,created_at,sender_id,recipient_id) VALUES (?,?,?,?,?,?,?,?,?)",
       msg.id, "public", msg.channel, "Sistem", "", JSON.stringify(msg), now, 0, 0);
@@ -770,7 +824,7 @@ export class World {
   announceSystemToAllChannels(text, now) {
     for (const channel of ALLOWED_CHANNELS) {
       const msg = { id: randHex(8), mode: "public", channel, user: "Sistem", fromId: 0, to: "", toId: 0,
-        avatar: "", time: clock(now), at: now, text, image: "", reply: "", system: true };
+        medal: null, avatar: "", time: clock(now), at: now, text, image: "", reply: "", system: true };
       this.sql.exec("INSERT INTO chat (id,mode,channel,sender,recipient,payload,created_at,sender_id,recipient_id) VALUES (?,?,?,?,?,?,?,?,?)",
         msg.id, "public", channel, "Sistem", "", JSON.stringify(msg), now, 0, 0);
       this.sql.exec(`DELETE FROM chat WHERE mode='public' AND channel=? AND rowid NOT IN (
@@ -844,7 +898,7 @@ export class World {
       `SELECT payload FROM chat WHERE mode='dm'
        AND ((sender_id=? AND recipient_id=?) OR (sender_id=? AND recipient_id=?))
        ORDER BY created_at DESC LIMIT 120`, acc.id, peerId, peerId, acc.id).toArray();
-    return rows.reverse().map(r => safeParse(r.payload)).filter(Boolean);
+    return rows.reverse().map(r => this.messageWithMedal(safeParse(r.payload))).filter(Boolean);
   }
 
   dmMarkRead(acc, peerId) {
