@@ -355,10 +355,12 @@ function upd(x,y){
     lv[k][y*lw[k]+x]=v;
   }
 }
-let liveSocket=null,liveRetry=1000,liveConnected=false,liveBeat=0,liveLast=Date.now(),flushT=0;
+let liveSocket=null,liveSocketUser="",liveRetry=1000,liveConnected=false,liveBeat=0,liveLast=Date.now(),flushT=0;
 const liveOut=new Map(); // sunucudan onay (ack) gelmemiş piksellerim
 function flushOut(){clearTimeout(flushT);let n=0,rest=false;const now=Date.now();for(const p of liveOut.values()){if(now-p.t<8000)continue;if(n>=15){rest=true;break}if(!liveSend(p))return;p.t=now;n++}if(rest)flushT=setTimeout(flushOut,3200)}
-function livePixel(p){p.t=0;liveOut.set(p.x+","+p.y,p);if(liveOut.size>4000)liveOut.delete(liveOut.keys().next().value);flushOut()}
+function liveRename(){if(liveSocket&&liveSocketUser!==liveUsername().slice(0,32)){const s=liveSocket;liveSocket=null;liveConnected=false;try{s.close()}catch(e){}liveRetry=1000;connectLive()}}
+setInterval(liveRename,1000);
+function livePixel(p){liveRename();p.t=0;liveOut.set(p.x+","+p.y,p);if(liveOut.size>4000)liveOut.delete(liveOut.keys().next().value);flushOut()}
 function liveSend(payload){try{if(liveSocket&&liveSocket.readyState===WebSocket.OPEN){liveSocket.send(JSON.stringify(payload));return true}}catch(e){}return false}
 window.pixelLiveSend=liveSend;
 function liveUsername(){try{const k=localStorage.getItem("pixtr:ses:v1"),a=JSON.parse(localStorage.getItem("pixtr:acc:v1")||"{}");return (k&&a[k]&&a[k].name)||"Misafir"}catch(e){return "Misafir"}}
@@ -368,7 +370,7 @@ document.addEventListener("visibilitychange",()=>{if(document.hidden)return;if(!
 function connectLive(){
   if(!/^https?:$/.test(location.protocol))return;
   if(liveSocket&&liveSocket.readyState<2)return;
-  const u=new URL("/ws",location.href);u.protocol=location.protocol==="https:"?"wss:":"ws:";u.searchParams.set("user",liveUsername().slice(0,32));
+  const u=new URL("/ws",location.href);u.protocol=location.protocol==="https:"?"wss:":"ws:";liveSocketUser=liveUsername().slice(0,32);u.searchParams.set("user",liveSocketUser);
   try{liveSocket=new WebSocket(u.toString())}catch(e){setTimeout(connectLive,liveRetry);liveRetry=Math.min(15000,liveRetry*1.7);return}
   const ws=liveSocket;
   liveSocket.addEventListener("open",()=>{liveConnected=true;liveRetry=1000;liveLast=Date.now();clearInterval(liveBeat);liveBeat=setInterval(()=>{if(Date.now()-liveLast>70000){const s=liveSocket;liveSocket=null;try{s.close()}catch(e){}connectLive();return}liveSend({type:"ping"});flushOut()},25000);for(const p of liveOut.values())p.t=0;flushOut();say("Çevrimiçi dünyaya bağlandı",1500)});
