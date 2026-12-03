@@ -41,6 +41,7 @@ export class World {
       created_at INTEGER NOT NULL
     )`);
     this.sql.exec("CREATE INDEX IF NOT EXISTS chat_created ON chat(created_at)");
+    this.sql.exec("CREATE TABLE IF NOT EXISTS color_stats (color INTEGER PRIMARY KEY, n INTEGER NOT NULL DEFAULT 0)");
     this.sql.exec(`CREATE TABLE IF NOT EXISTS stats (
       username TEXT PRIMARY KEY, total INTEGER NOT NULL DEFAULT 0,
       day TEXT NOT NULL DEFAULT '', day_n INTEGER NOT NULL DEFAULT 0
@@ -59,7 +60,8 @@ export class World {
       const today = dayKey(Date.now());
       const rows = this.sql.exec("SELECT username,total,day,day_n FROM stats ORDER BY total DESC LIMIT 500").toArray();
       const players = rows.map(r => ({ name: r.username, total: r.total, today: r.day === today ? r.day_n : 0 }));
-      return new Response(JSON.stringify({ players }), { headers: { "content-type": "application/json", "cache-control": "no-store" } });
+      const colors = this.sql.exec("SELECT color,n FROM color_stats ORDER BY n DESC").toArray().map(r => ({ color: r.color, n: r.n }));
+      return new Response(JSON.stringify({ players, colors }), { headers: { "content-type": "application/json", "cache-control": "no-store" } });
     }
     if (url.pathname === "/api/snapshot" && request.method === "GET") {
       return Response.json(this.snapshot(url.searchParams.get("user") || "Misafir"));
@@ -124,6 +126,7 @@ export class World {
       this.sql.exec(`INSERT INTO stats (username,total,day,day_n) VALUES (?,1,?,1)
         ON CONFLICT(username) DO UPDATE SET total=total+1,
         day_n=CASE WHEN day=excluded.day THEN day_n+1 ELSE 1 END, day=excluded.day`, username, dayKey(now));
+      this.sql.exec("INSERT INTO color_stats (color,n) VALUES (?,1) ON CONFLICT(color) DO UPDATE SET n=n+1", color);
       this.broadcast({ type: "pixel", pixel: { x, y, color, user: username, at: now } });
       return;
     }
@@ -193,5 +196,5 @@ function dayKey(ms) {
 
 function cleanName(value) {
   return String(value || "Misafir").replace(/[<>\u0000-\u001f]/g, "").trim().slice(0, 32) || "Misafir";
-                        }
-        
+  }
+                  
