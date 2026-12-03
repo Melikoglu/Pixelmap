@@ -25,8 +25,6 @@ const NAME_FORMAT = new RegExp("^[" + NAME_CHARS + "_.-]{3,16}$");
 const NAME_EDGE = new RegExp("^[" + NAME_CHARS + "](?:.*[" + NAME_CHARS + "])?$");
 // Kimseye verilmez
 const HARD_BLOCKED = new Set(["misafir", "guest", "anonim", "anonymous", "null", "undefined", "system", "sistem"].map(skeleton));
-// Yetkili gibi görünen adlar: sadece eski (hesapsız) istatistik kaydı bu adla duruyorsa alınabilir
-const RESERVED = new Set(["admin", "administrator", "moderator", "mod", "yonetici", "yonetim", "owner", "sahip", "staff", "support", "destek", "pixelmap", "pixelplanet", "claude"].map(skeleton));
 const COMMON_PASSWORDS = new Set(["12345678", "123456789", "1234567890", "password", "password1", "qwerty123", "qwertyui", "11111111", "1q2w3e4r", "iloveyou", "parola123", "sifre123", "abc12345", "123123123"]);
 
 export default {
@@ -60,11 +58,6 @@ export class World {
     )`);
     this.sql.exec("CREATE INDEX IF NOT EXISTS chat_created ON chat(created_at)");
     this.sql.exec("CREATE TABLE IF NOT EXISTS color_stats (color INTEGER PRIMARY KEY, n INTEGER NOT NULL DEFAULT 0)");
-    // Eski, hesapsız istatistikler (sadece ad ile tutuluyordu). Ad ile kayıt olan hesap bunu devralır.
-    this.sql.exec(`CREATE TABLE IF NOT EXISTS stats (
-      username TEXT PRIMARY KEY, total INTEGER NOT NULL DEFAULT 0,
-      day TEXT NOT NULL DEFAULT '', day_n INTEGER NOT NULL DEFAULT 0
-    )`);
     this.sql.exec(`CREATE TABLE IF NOT EXISTS accounts (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       name TEXT NOT NULL,
@@ -82,6 +75,16 @@ export class World {
       created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL
     )`);
     this.sql.exec("CREATE INDEX IF NOT EXISTS sessions_acc ON sessions(account_id)");
+    // Tek seferlik sıfırlama: tüm hesaplar, oturumlar ve istatistikler silinir (harita pikselleri ve sohbet kalır).
+    // Silinen oturumlar yüzünden açık sayfalar kendiliğinden çıkış yapar. Bir daha çalışmaz.
+    this.sql.exec("CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)");
+    if (!this.sql.exec("SELECT 1 FROM meta WHERE k='reset_accounts_v2'").toArray().length) {
+      this.sql.exec("DELETE FROM sessions");
+      this.sql.exec("DELETE FROM accounts");
+      this.sql.exec("DELETE FROM color_stats");
+      this.sql.exec("DROP TABLE IF EXISTS stats");
+      this.sql.exec("INSERT INTO meta (k,v) VALUES ('reset_accounts_v2',?)", String(Date.now()));
+    }
   }
 
   /* ================= HTTP ================= */
@@ -113,11 +116,6 @@ export class World {
     const today = dayKey(Date.now());
     const players = this.sql.exec("SELECT name,total,day,day_n FROM accounts WHERE total>0").toArray()
       .map(r => ({ name: r.name, total: r.total, today: r.day === today ? r.day_n : 0 }));
-    // Henüz kimsenin devralmadığı eski kayıtlar
-    for (const r of this.sql.exec("SELECT username,total,day,day_n FROM stats").toArray()) {
-      if (HARD_BLOCKED.has(skeleton(r.username))) continue;
-      players.push({ name: r.username, total: r.total, today: r.day === today ? r.day_n : 0 });
-    }
     players.sort((a, b) => b.total - a.total);
     const colors = this.sql.exec("SELECT color,n FROM color_stats ORDER BY n DESC").toArray().map(r => ({ color: r.color, n: r.n }));
     return json({ players: players.slice(0, 500), colors });
@@ -162,7 +160,7 @@ export class World {
           const days = Math.ceil((NAME_CHANGE_COOLDOWN - (now - acc.renamed_at)) / 86400000);
           return json({ error: "Adını " + days + " gün sonra tekrar değiştirebilirsin" }, 429);
         }
-        if (HARD_BLOCKED.has(key) || RESERVED.has(key)) return json({ error: "Bu kullanıcı adı kullanılamaz" }, 400);
+        if (HARD_BLOCKED.has(key)) return json({ error: "Bu kullanıcı adı kullanılamaz" }, 400);
         if (this.sql.exec("SELECT 1 FROM accounts WHERE name_key=? AND id<>?", key, acc.id).toArray().length) return json({ error: "Bu kullanıcı adı alınmış" }, 409);
         try { this.sql.exec("UPDATE accounts SET name=?,name_key=?,renamed_at=? WHERE id=?", name, key, now, acc.id); }
         catch { return json({ error: "Bu kullanıcı adı alınmış" }, 409); }
@@ -215,9 +213,6 @@ export class World {
     if (err) { this.fail("rgf:" + ip, WIN_1H); return json({ error: err }, 400); }
     const key = skeleton(name);
     if (HARD_BLOCKED.has(key)) return json({ error: "Bu kullanıcı adı kullanılamaz" }, 400);
-    // Eski istatistik kaydı (hesapsız dönemden) var mı?
-    const legacy = this.sql.exec("SELECT username,total,day,day_n FROM stats").toArray().find(r => skeleton(r.username) === key);
-    if (RESERVED.has(key) && !legacy) return json({ error: "Bu kullanıcı adı ayrılmış" }, 400);
     if (this.sql.exec("SELECT 1 FROM accounts WHERE name_key=?", key).toArray().length) {
       this.fail("rgf:" + ip, WIN_1H);
       return json({ error: "Bu kullanıcı adı alınmış" }, 409);
@@ -230,10 +225,9 @@ export class World {
       id = this.sql.exec(
         `INSERT INTO accounts (name,name_key,salt,hash,created_at,total,day,day_n,pool,pool_at)
          VALUES (?,?,?,?,?,?,?,?,?,?) RETURNING id`,
-        name, key, salt, hash, now, legacy ? legacy.total : 0, legacy ? legacy.day : "", legacy ? legacy.day_n : 0, POOL_MAX, now
+        name, key, salt, hash, now, 0, "", 0, POOL_MAX, now
       ).toArray()[0].id;
     } catch { return json({ error: "Bu kullanıcı adı alınmış" }, 409); }
-    if (legacy) this.sql.exec("DELETE FROM stats WHERE username=?", legacy.username);
     this.fail("rg:" + ip, WIN_1H); // başarılı kayıt sayacı
     const token = await this.createSession(id, sessionDays(body.keep));
     return json({ token, account: this.profile(this.accountById(id)) });
@@ -392,4 +386,14 @@ export class World {
 
     if (data.type === "pixel") {
       const x = Number(data.x), y = Number(data.y), color = Number(data.color);
-      if (!Number.isInteger(x) || !Number.isInteger(y) || !Number.isInteger(color) |
+      if (!Number.isInteger(x) || !Number.isInteger(y) || !Number.isInteger(color) || x < 0 || x >= 6144 || y < 0 || y >= 5400 || color < 0 || color > 29) return;
+      const acc = this.accountById(att.accountId);
+      if (!acc) { this.dropSockets(s => s.accountId === att.accountId, false); return; }
+      const username = acc.name;
+      const now = Date.now();
+      // Aynı piksel zaten bu renkteyse hak harcama; sadece göndericiye onay (ack) yolla
+      const prev = this.sql.exec("SELECT color FROM pixels WHERE x=? AND y=?", x, y).toArray()[0];
+      if (prev && prev.color === color) {
+        try { ws.send(JSON.stringify({ type: "pixel", pixel: { x, y, color, user: username, at: now } })); } catch { /* closed socket */ }
+        return;
+                            }
