@@ -260,6 +260,31 @@ body.menuopen #menubtn{box-shadow:0 0 6px rgba(0,0,0,.6);z-index:8}
 .tpl-th{width:40px;height:40px;background:#eee center/contain no-repeat;image-rendering:pixelated;border:1px solid #ccc}
 .tpl-in{min-width:0}.tpl-in b{display:block;font-weight:600;color:#444;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tpl-in small{color:#888;font-size:12px}
 .tpl-act{display:flex;gap:8px;align-items:center}.tpl-act a{color:#1a6fb5;cursor:pointer}
+
+/* ---- Sohbet düzeltmeleri: uzun mesaj / resim satırları iç içe geçmesin ---- */
+.ch-message{flex:0 0 auto!important;overflow:hidden}
+#chatwin .ch-message{flex:0 0 auto!important}
+.ch-message-main{overflow-wrap:anywhere}
+#chatwin .ch-body{overflow-wrap:anywhere;word-break:break-word}
+#chatwin .ch-image{max-width:100%!important;height:auto!important;margin-top:5px}
+#chatwin .ch-messages{padding:44px 10px 10px 8px!important}
+#chatwin .ch-messages:has(~ .ch-reply:not([hidden])){padding-bottom:44px!important}
+.ch-replyref{display:block;color:#888;font-size:12px;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:1px}
+.ch-text{display:inline}
+#chReplyText{display:inline-block;max-width:calc(100% - 28px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}
+/* ---- DM kutusu ---- */
+#chatwin .ch-channel-pop{width:214px}
+#chatwin .ch-dm-list{max-height:264px;overflow:auto}
+.ch-dm-item{display:flex;align-items:center;gap:7px;width:100%;height:42px;box-sizing:border-box;border:0;border-radius:0;background:transparent;text-align:left;padding:2px 4px;font:500 14px/1.15 Montserrat,system-ui,sans-serif;color:#222;cursor:pointer}
+.ch-dm-item:active,.ch-dm-item.cur{background:#e8e8e8}
+.ch-dm-av{width:30px;height:30px;flex:none;border-radius:5px;background:#dfe6f2;color:#8d93a1;display:grid;place-items:center;font-size:13px;overflow:hidden}
+.ch-dm-av img{width:100%;height:100%;object-fit:cover}
+.ch-dm-tx{min-width:0;flex:1;display:flex;flex-direction:column;gap:1px}
+.ch-dm-nm{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#3a3a4a}
+.ch-dm-last{font-size:11px;color:#8a8a8a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ch-dm-unread{flex:none;min-width:17px;height:17px;border-radius:999px;background:#e0533f;color:#fff;font:600 11px/17px Montserrat,system-ui,sans-serif;text-align:center;padding:0 4px}
+.ch-dm-empty{padding:7px 6px;color:#999;font-size:12px;line-height:1.35}
+#chatUnread{position:absolute;top:-7px;right:-7px;min-width:17px;height:17px;padding:0 4px;border-radius:999px;background:#e0533f;color:#fff;font:600 11px/17px Montserrat,system-ui,sans-serif;text-align:center;display:none;z-index:6}
 </style>
 </head>
 <body>
@@ -448,9 +473,11 @@ function connectLive(){
     if(m.type==="snapshot"){
       if(m.online!=null)setOnline(m.online);
       for(const q of (m.pixels||[])){applyLivePixel(q[0],q[1],q[2]);const o=liveOut.get(q[0]+","+q[1]);if(o&&o.color===q[2])liveOut.delete(q[0]+","+q[1])}
-      for(const msg of (m.messages||[]))window.dispatchEvent(new CustomEvent("pixel-chat-message",{detail:msg}));
+      for(const msg of (m.messages||[]))window.dispatchEvent(new CustomEvent("pixel-chat-history",{detail:msg}));
+      if(Array.isArray(m.dms))window.dispatchEvent(new CustomEvent("pixel-chat-dms",{detail:m.dms}));
     }else if(m.type==="online"){setOnline(m.count)}else if(m.type==="pixel"){const q=m.pixel;if(q){applyLivePixel(q.x,q.y,q.color);const o=liveOut.get(q.x+","+q.y);if(o&&o.color===q.color)liveOut.delete(q.x+","+q.y)}}
     else if(m.type==="chat"&&m.message)window.dispatchEvent(new CustomEvent("pixel-chat-message",{detail:m.message}));
+    else if(m.type==="chat-error"&&m.error)say(m.error,2400);
   });
   ws.addEventListener("close",()=>{if(liveSocket!==ws)return;liveConnected=false;clearInterval(liveBeat);setTimeout(connectLive,liveRetry);liveRetry=Math.min(15000,Math.round(liveRetry*1.7))});
   ws.addEventListener("error",()=>{try{ws.close()}catch(e){}});
@@ -812,58 +839,277 @@ try{
 (()=>{
  const $=id=>document.getElementById(id);
  const root=$('chatwin'); if(!root||root.dataset.enhanced)return; root.dataset.enhanced='1';
- const list=$('chMessages'), input=$('chatinput'), file=$('chFile'), context=$('chContext');
- let channel='tr', mode='public', dmUser='', reply=null, selected=null;
- const messages=[];
- const accountKey='pixtr:acc:v1', sessionKey='pixtr:ses:v1';
- function currentUsername(){try{const all=JSON.parse(localStorage.getItem(accountKey)||'{}');const key=localStorage.getItem(sessionKey);return key&&all[key]&&all[key].name?all[key].name:'Misafir'}catch(e){return 'Misafir'}}
- const flag='data:image/svg+xml,'+encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 20'><rect width='30' height='20' fill='#e30a17'/><circle cx='11' cy='10' r='5' fill='#fff'/><circle cx='12.5' cy='10' r='4' fill='#e30a17'/><polygon points='17.20,7.60 17.79,9.19 19.48,9.26 18.15,10.31 18.61,11.94 17.20,11.00 15.79,11.94 16.25,10.31 14.92,9.26 16.61,9.19' fill='#fff'/></svg>");
+ const list=$('chMessages'), input=$('chatinput'), file=$('chFile'), context=$('chContext'), pop=$('chChannelPop');
+ const accountKey='pixtr:acc:v1', sessionKey='pixtr:ses:v1', tokenKey='pixtr:tok:v1';
+ let channel='tr', mode='public', dmPeer=null, reply=null, selected=null;
+ const messages=[], seen=new Set(), convs=new Map(), loaded=new Set();
+ let seq=0; // ayni milisaniyede gelen mesajlarda sira korunsun
+
  const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const isImg=s=>typeof s==='string'&&/^data:image\//.test(s);
  const now=()=>new Date().toLocaleTimeString('tr-TR',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
- function title(){ $('chTitle').textContent=mode==='public'?'Sohbet - Kanal: '+channel:'Sohbet - DM: '+dmUser; $('chLang').textContent=channel; document.querySelectorAll('#chChannelList button').forEach(b=>b.classList.toggle('cur',mode==='public'&&b.dataset.channel===channel)); }
+ const say=(t,ms)=>{window.pixSay&&window.pixSay(t,ms)};
+ const token=()=>{try{return sessionStorage.getItem(tokenKey)||localStorage.getItem(tokenKey)||''}catch(e){return''}};
+ const flag='data:image/svg+xml,'+encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 20'><rect width='30' height='20' fill='#e30a17'/><circle cx='11' cy='10' r='5' fill='#fff'/><circle cx='12.5' cy='10' r='4' fill='#e30a17'/><polygon points='17.20,7.60 17.79,9.19 19.48,9.26 18.15,10.31 18.61,11.94 17.20,11.00 15.79,11.94 16.25,10.31 14.92,9.26 16.61,9.19' fill='#fff'/></svg>");
+
+ /* ---- hesap ---- */
+ function myAccount(){
+  try{
+   const all=JSON.parse(localStorage.getItem(accountKey)||'{}'),k=localStorage.getItem(sessionKey),a=k&&all[k];
+   return a&&a.srv?{id:Number(a.id)||0,name:String(a.name||''),avatar:a.av||''}:null;
+  }catch(e){return null}
+ }
+ function isMine(m){
+  const a=myAccount(); if(!a)return false;
+  if(Number(m.fromId))return Number(m.fromId)===a.id;
+  return String(m.user||'').toLowerCase()===a.name.toLowerCase();
+ }
+ // DM konuşması: hesap kimliği varsa kimlik, yoksa (eski mesajlar) ad üzerinden
+ function keyOf(m){
+  const a=myAccount(); if(!a)return '';
+  const f=Number(m.fromId)||0,t=Number(m.toId)||0;
+  // kimlik varsa ondan: DM'de karsi taraf, genel mesajda yazar
+  if(f)return f===a.id?(t?'i'+t:''):'i'+f;
+  const u=String(m.user||'').toLowerCase(),r=String(m.to||'').toLowerCase(),n=a.name.toLowerCase();
+  if(u===n)return r?'n'+r:'';
+  return u?'n'+u:'';
+ }
+ function convFor(key,name,avatar,id){
+  let c=convs.get(key);
+  if(!c){c={key,id:id||0,name:name||'Kullanıcı',avatar:avatar||'',last:'',at:0,unread:0};convs.set(key,c)}
+  else{
+   if(name)c.name=name;
+   if(avatar)c.avatar=avatar;
+   if(id)c.id=id;
+  }
+  return c;
+ }
+
+ /* ---- başlık / DM listesi ---- */
+ function title(){
+  $('chTitle').textContent=mode==='public'?'Sohbet - Kanal: '+channel:'Sohbet - DM: '+(dmPeer?dmPeer.name:'');
+  $('chLang').textContent=mode==='public'?channel:'DM';
+  document.querySelectorAll('#chChannelList button').forEach(b=>b.classList.toggle('cur',mode==='public'&&b.dataset.channel===channel));
+  document.querySelectorAll('.ch-dm-item').forEach(b=>b.classList.toggle('cur',!!dmPeer&&b.dataset.key===dmPeer.key));
+ }
+ function renderDms(){
+  const box=$('chDmList'); if(!box)return;
+  const arr=[...convs.values()].sort((a,b)=>(b.at||0)-(a.at||0));
+  box.innerHTML='';
+  if(!arr.length){
+   box.innerHTML='<div class="ch-dm-empty">Henüz DM yok. Bir mesaja dokunup “DM gönder” ile sohbet başlat.</div>';
+  }else{
+   for(const c of arr){
+    const b=document.createElement('button');b.type='button';b.className='ch-dm-item';b.dataset.key=c.key;
+    const av=isImg(c.avatar)?'<img src="'+esc(c.avatar)+'" alt="">':esc((String(c.name||'?').trim()[0]||'?').toUpperCase());
+    b.innerHTML='<span class="ch-dm-av">'+av+'</span><span class="ch-dm-tx"><span class="ch-dm-nm">'+esc(c.name)+'</span><span class="ch-dm-last">'+esc(c.last||'Yeni sohbet')+'</span></span>'+(c.unread?'<span class="ch-dm-unread">'+(c.unread>9?'9+':c.unread)+'</span>':'');
+    b.addEventListener('click',ev=>{ev.stopPropagation();openDm(c)});
+    box.append(b);
+   }
+  }
+  title();
+ }
+ function badge(){
+  let n=0;for(const c of convs.values())n+=Number(c.unread)||0;
+  const b=$('chatUnread');if(!b)return;
+  b.textContent=n>9?'9+':String(n);b.style.display=n?'grid':'none';
+ }
+ function applyServerDm(d){
+  if(!d||!d.id)return;
+  const c=convFor('i'+d.id,d.name,d.avatar,Number(d.id));
+  if((Number(d.at)||0)>=(c.at||0)){c.at=Number(d.at)||c.at;if(d.last)c.last=d.last}
+  if((Number(d.unread)||0)>=(Number(c.unread)||0))c.unread=Number(d.unread)||0;
+ }
+ async function refreshDms(){
+  if(!myAccount())return;
+  try{
+   const r=await fetch('/api/dms',{headers:{authorization:'Bearer '+token()},cache:'no-store'});
+   if(!r.ok)return;
+   const d=await r.json();
+   (d.dms||[]).forEach(applyServerDm);
+   renderDms();badge();
+  }catch(e){}
+ }
+ async function markRead(){
+  if(!dmPeer||!dmPeer.id||!myAccount())return;
+  try{await fetch('/api/dm/read',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+token()},body:JSON.stringify({peerId:dmPeer.id})})}catch(e){}
+ }
+
+ /* ---- mesaj toplama ---- */
+ function ingest(m,live){
+  if(!m||!m.id)return false;
+  const id=String(m.id);
+  if(seen.has(id))return false;
+  seen.add(id);
+  m._seq=++seq;
+  messages.push(m);
+  if(m.mode!=='dm')return true;
+  const key=keyOf(m); if(!key)return true;
+  const mine=isMine(m);
+  const c=convFor(key,mine?m.to:m.user,'',Number(mine?m.toId:m.fromId)||0);
+  const txt=m.text||(m.image?'Resim':'');
+  const at=Number(m.at)||0;
+  if(at>=(c.at||0)){c.last=txt;c.at=at}
+  if(live&&!mine&&!(mode==='dm'&&dmPeer&&dmPeer.key===key&&root.classList.contains('open')))c.unread=(Number(c.unread)||0)+1;
+  return true;
+ }
+
+ /* ---- sohbeti çiz ---- */
+ const byAt=(a,b)=>(Number(a.at)||0)-(Number(b.at)||0)||(a._seq||0)-(b._seq||0);
+ function shown(){
+  if(mode==='public')return messages.filter(m=>m.mode!=='dm'&&m.channel===channel).sort(byAt);
+  const key=dmPeer?dmPeer.key:'';
+  return messages.filter(m=>m.mode==='dm'&&keyOf(m)===key).sort(byAt);
+ }
+ let stick=true; // kullanici yukari kaydirmadikca son mesajda kal
+ list.addEventListener('scroll',()=>{stick=list.scrollHeight-list.scrollTop-list.clientHeight<60});
+ function render(){
+  const top=list.scrollTop;
+  list.innerHTML='';
+  for(const m of shown()){
+   const row=document.createElement('div');row.className='ch-message';row.dataset.mid=String(m.id);
+   const av=isImg(m.avatar)?'<img src="'+esc(m.avatar)+'" alt="">':esc((String(m.user||'?').trim()[0]||'?').toUpperCase());
+   const im=isImg(m.image)?'<img class="ch-image" src="'+esc(m.image)+'" alt="Gönderilen resim" loading="lazy">':'';
+   row.innerHTML='<div class="ch-avatar">'+av+'</div><div class="ch-message-main"><div class="ch-userline"><span class="ch-uchip"><img class="ch-flag" src="'+flag+'" alt=""><span class="ch-username" style="color:'+ncol(m.user)+'">'+esc(m.user)+'</span></span><span class="ch-colon">:</span></div><div class="ch-body">'+(m.reply?'<small class="ch-replyref">↪ '+esc(m.reply)+'</small>':'')+(m.text?'<span class="ch-text">'+esc(m.text)+'</span>':'')+im+'</div></div><div class="ch-time">'+esc(m.time||now())+'</div>';
+   row.addEventListener('click',e=>{e.stopPropagation();selected=m;openContext(row)});
+   // resim sonradan yüklenirse satır yüksekliği değişir: en alttaysak altta kal
+   row.querySelectorAll('img.ch-image').forEach(img=>{if(!img.complete)img.addEventListener('load',()=>{if(list.scrollHeight-list.scrollTop-list.clientHeight<160)list.scrollTop=list.scrollHeight},{once:true})});
+   list.append(row);
+  }
+  list.scrollTop=stick?list.scrollHeight:top;
+ }
  const NC=['#2f2f7f','#1f7a68','#2c4a9a','#6a3a8a'];
  const ncol=u=>{let x=0;for(const c of String(u))x=(x*31+c.charCodeAt(0))|0;return NC[Math.abs(x)%NC.length]};
- const isImg=s=>typeof s==='string'&&/^data:image\//.test(s);
- function currentAvatar(){try{const all=JSON.parse(localStorage.getItem(accountKey)||'{}');const key=localStorage.getItem(sessionKey);return key&&all[key]&&all[key].av?all[key].av:''}catch(e){return ''}}
- let thumbSrc='',thumbVal='';
- function avatarThumb(cb){const a=currentAvatar();if(!a){cb('');return}if(a===thumbSrc){cb(thumbVal);return}const im=new Image();im.onload=()=>{const c=document.createElement('canvas');c.width=c.height=64;c.getContext('2d').drawImage(im,0,0,64,64);thumbSrc=a;thumbVal=c.toDataURL('image/jpeg',.8);cb(thumbVal)};im.onerror=()=>cb('');im.src=a}
- function render(){
-  list.innerHTML='';
-  const shown=messages.filter(m=>m.mode==='public'?mode==='public'&&m.channel===channel:mode==='dm'&&m.to===dmUser);
-  shown.forEach(m=>{
-   const row=document.createElement('div');row.className='ch-message';row.dataset.mid=m.id;
-   const av=isImg(m.avatar)?'<img src="'+esc(m.avatar)+'" alt="">':esc((String(m.user||'?').trim()[0]||'?').toUpperCase());
-   const im=isImg(m.image)?'<img class="ch-image" src="'+esc(m.image)+'" alt="Gönderilen resim">':'';
-   row.innerHTML='<div class="ch-avatar">'+av+'</div><div class="ch-message-main"><div class="ch-userline"><span class="ch-uchip"><img class="ch-flag" src="'+flag+'" alt=""><span class="ch-username" style="color:'+ncol(m.user)+'">'+esc(m.user)+'</span></span><span class="ch-colon">:</span></div><div class="ch-body">'+(m.reply?'<small style="color:#888">↪ '+esc(m.reply)+'</small><br>':'')+esc(m.text||'')+im+'</div></div><div class="ch-time">'+esc(m.time||'')+'</div>';
-   row.addEventListener('click',e=>{e.stopPropagation();selected=m;const r=row.getBoundingClientRect(),wr=root.getBoundingClientRect();context.style.top=Math.max(48,Math.min(r.top-wr.top+10,wr.height-105))+'px';context.style.left=Math.min(45,wr.width-140)+'px';context.classList.add('open')});
-   list.appendChild(row);
-  });
-  list.scrollTop=list.scrollHeight;
+
+ /* ---- DM aç / geçmiş ---- */
+ function openDm(c){
+  mode='dm';dmPeer={key:c.key,id:c.id||0,name:c.name||'Kullanıcı',avatar:c.avatar||''};stick=true;
+  c.unread=0;badge();
+  pop.classList.remove('open');context.classList.remove('open');
+  title();render();renderDms();
+  input.focus();markRead();loadHistory();
  }
+ async function loadHistory(){
+  const c=dmPeer; if(!c||!c.id||loaded.has(c.key))return;
+  loaded.add(c.key);
+  try{
+   const r=await fetch('/api/dm/history',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+token()},body:JSON.stringify({peerId:c.id})});
+   if(!r.ok){loaded.delete(c.key);return}
+   const d=await r.json();
+   if(d.peer){
+    c.name=d.peer.name||c.name;c.avatar=d.peer.avatar||c.avatar;
+    const cc=convs.get(c.key);if(cc){cc.name=c.name;if(c.avatar)cc.avatar=c.avatar}
+   }
+   (d.messages||[]).forEach(m=>ingest(m,false));
+   render();renderDms();
+  }catch(e){loaded.delete(c.key)}
+ }
+ function dmWith(m){
+  if(!m)return;
+  if(isMine(m))return say('Bu senin mesajın',1600);
+  const key=keyOf(m);if(!key)return say('Bu kişiye ulaşılamıyor',1800);
+  const c=convFor(key,m.user,m.avatar,Number(m.fromId)||0);
+  openDm(c);
+ }
+
+ /* ---- gönder ---- */
  function send(text,image){
-  if(!text.trim()&&!image)return;
-  if(currentUsername()==='Misafir'){window.pixSay&&window.pixSay('Sohbet için giriş yap',2200);return}
-  const t=text.trim(),rp=reply?reply.user+': '+(reply.text||'resim'):'';
-  input.value='';reply=null;$('chReply').hidden=true;
-  avatarThumb(av=>{const message={id:String(Date.now()+Math.random()),mode,channel,to:dmUser,user:currentUsername(),avatar:av,time:now(),text:t,image:image||'',reply:rp};messages.push(message);if(window.pixelLiveSend)window.pixelLiveSend({type:'chat',message});render();});
+  const t=(text||'').trim();
+  if(!t&&!image)return;
+  const a=myAccount();
+  if(!a)return say('Sohbet için giriş yap',2200);
+  if(mode==='dm'){
+   if(!dmPeer)return say('Önce DM kutusundan bir kişi seç',2200);
+   if(dmPeer.name.toLowerCase()===a.name.toLowerCase())return say('Kendine DM gönderemezsin',2000);
+  }
+  const rp=reply?String(reply.user||'')+': '+(reply.text||(reply.image?'resim':'…')):'';
+  const payload={mode,channel,to:mode==='dm'?dmPeer.name:'',toId:mode==='dm'?(dmPeer.id||0):0,text:t,image:image||'',reply:rp};
+  if(!window.pixelLiveSend||!window.pixelLiveSend({type:'chat',message:payload}))return say('Bağlantı yok, tekrar dene',2400);
+  input.value='';reply=null;$('chReply').hidden=true;context.classList.remove('open');
  }
- window.addEventListener('pixel-chat-message',e=>{const m=e.detail;if(!m||!m.id||messages.some(x=>String(x.id)===String(m.id)))return;messages.push(m);render();});
+ // Resmi göndermeden önce küçült: büyük telefon fotoğrafları sunucu sınırını aşıp sessizce kaybolmasın
+ function shrinkImage(f,cb){
+  const url=URL.createObjectURL(f),im=new Image();
+  im.onload=()=>{
+   URL.revokeObjectURL(url);
+   const max=1024;let w=im.naturalWidth||max,h=im.naturalHeight||max;
+   const k=Math.min(1,max/Math.max(w,h));w=Math.max(1,Math.round(w*k));h=Math.max(1,Math.round(h*k));
+   const c=document.createElement('canvas');c.width=w;c.height=h;
+   const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,w,h);g.drawImage(im,0,0,w,h);
+   let d=c.toDataURL('image/jpeg',.82);
+   if(d.length>320000)d=c.toDataURL('image/jpeg',.62);
+   if(d.length>420000)d=c.toDataURL('image/jpeg',.5);
+   cb(d);
+  };
+  im.onerror=()=>{URL.revokeObjectURL(url);say('Resim açılamadı',2200)};
+  im.src=url;
+ }
+
+ /* ---- bağlam menüsü ---- */
+ function openContext(row){
+  const r=row.getBoundingClientRect(),wr=root.getBoundingClientRect();
+  context.style.top=Math.max(48,Math.min(r.top-wr.top+10,wr.height-115))+'px';
+  context.style.left=Math.min(45,Math.max(6,wr.width-150))+'px';
+  $('chDmAction').style.display=selected&&!isMine(selected)&&!(mode==='dm'&&dmPeer&&dmPeer.key===keyOf(selected))?'block':'none';
+  context.classList.add('open');
+ }
+
+ /* ---- olaylar ---- */
+ window.addEventListener('pixel-chat-message',e=>{
+  const m=e.detail;
+  if(!ingest(m,true))return;
+  if(m.mode==='dm'){
+   renderDms();badge();
+   if(mode==='dm'&&dmPeer&&dmPeer.key===keyOf(m)){render();if(root.classList.contains('open')&&!isMine(m))markRead()}
+  }else if(mode==='public'&&m.channel===channel)render();
+ });
+ window.addEventListener('pixel-chat-history',e=>{
+  const m=e.detail;
+  if(!ingest(m,false))return;
+  if(m.mode==='dm'){renderDms();badge();if(mode==='dm'&&dmPeer&&dmPeer.key===keyOf(m))render()}
+  else if(mode==='public'&&m.channel===channel)render();
+ });
+ window.addEventListener('pixel-chat-dms',e=>{
+  (Array.isArray(e.detail)?e.detail:[]).forEach(applyServerDm);
+  renderDms();badge();
+ });
+
  $('chSend').addEventListener('click',()=>send(input.value,''));
  input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send(input.value,'')}});
  $('chAttach').addEventListener('click',()=>file.click());
- file.addEventListener('change',()=>{const f=file.files&&file.files[0];if(!f)return;if(!f.type.startsWith('image/')){alert('Lütfen bir resim dosyası seç.');file.value='';return;}const reader=new FileReader();reader.onload=()=>send('',reader.result);reader.readAsDataURL(f);file.value=''});
- $('chLang').addEventListener('click',()=>{$('chChannelPop').classList.toggle('open');$('chChannelList').classList.add('open')});
+ file.addEventListener('change',()=>{
+  const f=file.files&&file.files[0];file.value='';
+  if(!f)return;
+  if(!f.type.startsWith('image/'))return say('Lütfen bir resim dosyası seç',2200);
+  shrinkImage(f,d=>send('',d));
+ });
+ $('chLang').addEventListener('click',()=>{pop.classList.toggle('open');$('chChannelList').classList.add('open')});
  $('chPublicToggle').addEventListener('click',()=>{$('chChannelList').classList.toggle('open');$('chDmList').classList.remove('open')});
- $('chDmToggle').addEventListener('click',()=>{$('chDmList').classList.toggle('open');$('chChannelList').classList.remove('open')});
- $('chChannelList').querySelectorAll('[data-channel]').forEach(b=>b.addEventListener('click',()=>{channel=b.dataset.channel;mode='public';dmUser='';$('chChannelPop').classList.remove('open');title();render()}));
- $('chReplyAction').addEventListener('click',()=>{if(!selected)return;reply=selected;$('chReplyText').textContent='Yanıt: '+selected.user+' — '+(selected.text||'Resim');$('chReply').hidden=false;context.classList.remove('open');input.focus()});
+ $('chDmToggle').addEventListener('click',()=>{renderDms();$('chDmList').classList.toggle('open');$('chChannelList').classList.remove('open')});
+ $('chChannelList').querySelectorAll('[data-channel]').forEach(b=>b.addEventListener('click',()=>{
+  channel=b.dataset.channel;mode='public';dmPeer=null;stick=true;pop.classList.remove('open');title();render();
+ }));
+ $('chReplyAction').addEventListener('click',()=>{
+  if(!selected)return;
+  reply=selected;
+  $('chReplyText').textContent='Yanıt: '+selected.user+' — '+(selected.text||'Resim');
+  $('chReply').hidden=false;context.classList.remove('open');input.focus();
+ });
  $('chReplyCancel').addEventListener('click',()=>{reply=null;$('chReply').hidden=true});
- $('chDmAction').addEventListener('click',()=>{if(!selected)return;dmUser=selected.user;mode='dm';$('chChannelPop').classList.remove('open');context.classList.remove('open');title();render();input.focus()});
- document.addEventListener('click',e=>{if(!context.contains(e.target)&&!e.target.closest('.ch-message'))context.classList.remove('open');if(!e.target.closest('#chChannelPop')&&!e.target.closest('#chLang'))$('chChannelPop').classList.remove('open')});
- $('chatbtn').addEventListener('click',()=>{title();render()});
- $('chatclose').addEventListener('click',()=>{context.classList.remove('open');$('chChannelPop').classList.remove('open')});
- title();
+ $('chDmAction').addEventListener('click',()=>dmWith(selected));
+ document.addEventListener('click',e=>{
+  if(!context.contains(e.target)&&!e.target.closest('.ch-message'))context.classList.remove('open');
+  if(!e.target.closest('#chChannelPop')&&!e.target.closest('#chLang'))pop.classList.remove('open');
+ });
+ $('chatbtn').addEventListener('click',()=>{
+  title();render();renderDms();refreshDms();
+  if(mode==='dm'&&dmPeer){const c=convs.get(dmPeer.key);if(c){c.unread=0;badge();renderDms()}markRead()}
+ });
+ $('chatclose').addEventListener('click',()=>{context.classList.remove('open');pop.classList.remove('open')});
  $('chGear').addEventListener('click',e=>{e.stopPropagation();list.classList.toggle('notime')});
+
+ const ub=document.createElement('span');ub.id='chatUnread';$('chatbtn').append(ub);
+ title();render();renderDms();badge();
 })();
 </script>
 
