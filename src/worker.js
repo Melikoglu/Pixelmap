@@ -11,7 +11,7 @@ const POOL_COST = 3;
 const ONLINE_TTL = 90_000; // istemci 25 sn'de bir ping atar; 90 sn sessiz kalan bağlantı sayılmaz
 const ALLOWED_CHANNELS = new Set(["tr", "en", "int", "art"]);
 const CHAT_PER_MIN = 30;        // hesap başına dakikada en çok mesaj
-const CHAT_SPAM_COUNT = 5;
+const CHAT_SPAM_COUNT = 10;
 const CHAT_SPAM_WINDOW = 10_000;
 const CHAT_MUTE_MS = 5 * 60_000;
 const DM_AVATAR_CHARS = 8_000;  // DM listesinde/mesajlarda taşınan en büyük profil resmi
@@ -20,6 +20,16 @@ const DM_AVATAR_CHARS = 8_000;  // DM listesinde/mesajlarda taşınan en büyük
 const PBKDF2_ITER = 100_000;
 const NAME_CHANGE_COOLDOWN = 7 * 24 * 3600 * 1000; // ad değişikliği: 7 günde bir
 const SESSION_MAX = 8;                              // hesap başına en çok 8 açık oturum
+const BOOSTER_TZ = "Europe/Istanbul";
+
+function boosterClock(now = Date.now()) {
+  const parts = new Intl.DateTimeFormat("en-GB", { timeZone: BOOSTER_TZ, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(now);
+  const get = type => Number(parts.find(p => p.type === type)?.value || 0);
+  return { hour: get("hour"), minute: get("minute") };
+}
+function pixelCostAt(now = Date.now()) {
+  return boosterClock(now).minute < 5 ? 1 : POOL_COST;
+}
 const LOGIN_FAILS_PER_ACCOUNT = 6;                  // 15 dk içinde
 const LOGIN_FAILS_PER_IP = 20;                      // 15 dk içinde
 const REGISTER_PER_IP = 3;                          // saatte
@@ -87,6 +97,12 @@ export class World {
       joined_at INTEGER NOT NULL, PRIMARY KEY (organization_id,account_id)
     )`);
     this.sql.exec("CREATE INDEX IF NOT EXISTS org_members_account ON organization_members(account_id)");
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS organization_invitations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, organization_id INTEGER NOT NULL,
+      inviter_id INTEGER NOT NULL, invitee_id INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+      created_at INTEGER NOT NULL, UNIQUE(organization_id,invitee_id)
+    )`);
+    this.sql.exec("CREATE INDEX IF NOT EXISTS org_invites_recipient ON organization_invitations(invitee_id,status)");
     this.sql.exec(`CREATE TABLE IF NOT EXISTS dm_read (
       account_id INTEGER NOT NULL, peer_id INTEGER NOT NULL,
       read_at INTEGER NOT NULL DEFAULT 0,
@@ -130,6 +146,24 @@ export class World {
       }
       this.sql.exec("INSERT INTO meta (k,v) VALUES ('chat_ids_v1',?)", String(Date.now()));
     }
+    this.ensureBoosterAlarm();
+  }
+
+  ensureBoosterAlarm() {
+    this.ctx.storage.getAlarm().then(alarm => {
+      if (alarm === null) return this.ctx.storage.setAlarm(Math.floor(Date.now() / 60_000) * 60_000 + 60_250);
+    }).catch(() => {});
+  }
+
+  async alarm() {
+    const now = Date.now();
+    const { minute } = boosterClock(now);
+    if (minute === 55) this.announceSystemToAllChannels("Pixel Booster etkinliği 5 dakika sonra başlayacak! Her piksel 1 saniyede bir hazır olacak.", now);
+    else if (minute === 57) this.announceSystemToAllChannels("Pixel Booster etkinliğinin başlamasına 3 dakika kaldı!", now);
+    else if (minute === 59) this.announceSystemToAllChannels("Pixel Booster etkinliğinin başlamasına 1 dakika kaldı!", now);
+    else if (minute === 0) this.announceSystemToAllChannels("Pixel Booster başladı! Önümüzdeki 5 dakika boyunca piksel maliyeti 1 saniye.", now);
+    else if (minute === 5) this.announceSystemToAllChannels("Pixel Booster sona erdi. Normal piksel süresi yeniden aktif.", now);
+    await this.ctx.storage.setAlarm(Math.floor(now / 60_000) * 60_000 + 60_250);
   }
 
   /* ================= HTTP ================= */
@@ -160,8 +194,10 @@ export class World {
 
   statsResponse() {
     const today = dayKey(Date.now());
-    const players = this.sql.exec("SELECT name,total,day,day_n FROM accounts WHERE total>0").toArray()
-      .map(r => ({ name: r.name, total: r.total, today: r.day === today ? r.day_n : 0 }));
+    const players = this.sql.exec(`SELECT a.id,a.name,a.total,a.day,a.day_n,o.name AS org_name
+      FROM accounts a LEFT JOIN organization_members m ON m.account_id=a.id
+      LEFT JOIN organizations o ON o.id=m.organization_id WHERE a.total>0`).toArray()
+      .map(r => ({ name: r.org_name ? this.tagName(r.name,r.org_name) : r.name, total: r.total, today: r.day === today ? r.day_n : 0 }));
     players.sort((a, b) => b.total - a.total);
     const colors = this.sql.exec("SELECT color,n FROM color_stats ORDER BY n DESC").toArray().map(r => ({ color: r.color, n: r.n }));
     return json({ players: players.slice(0, 500), colors });
@@ -188,10 +224,16 @@ export class World {
 
     if (path === "/api/me" && request.method === "GET") return json({ account: this.profile(acc) });
     if (path === "/api/dms" && request.method === "GET") return json({ dms: this.dmList(acc) });
-    if (path === "/api/orgs" && request.method === "GET") return json({ organizations: this.organizationsFor(acc) });
+    if (path === "/api/orgs" && request.method === "GET") return json(this.organizationDashboard(acc));
     if (!isPost) return json({ error: "Bulunamadı" }, 404);
 
     if (path === "/api/orgs/create") return this.createOrganization(acc, body);
+    if (path === "/api/orgs/invite") return this.inviteOrganizationMember(acc, body);
+    if (path === "/api/orgs/accept") return this.respondOrganizationInvite(acc, body, true);
+    if (path === "/api/orgs/decline") return this.respondOrganizationInvite(acc, body, false);
+    if (path === "/api/orgs/join") return this.joinOrganization(acc, body);
+    if (path === "/api/orgs/leave") return this.leaveOrganization(acc, body);
+    if (path === "/api/orgs/delete") return this.deleteOrganization(acc, body);
     if (path === "/api/logout") {
       this.sql.exec("DELETE FROM sessions WHERE token_hash=?", auth.hash);
       this.dropSockets(s => s.sessionHash === auth.hash, true);
@@ -248,7 +290,7 @@ export class World {
       if (!peer) return json({ error: "Kullanıcı bulunamadı" }, 404);
       this.dmMarkRead(acc, peer.id);
       return json({
-        peer: { id: peer.id, name: peer.name, avatar: peer.avatar || "" },
+        peer: { id: peer.id, name: this.displayName(peer.id, peer.name), avatar: peer.avatar || "" },
         messages: this.dmHistory(acc, peer.id)
       });
     }
@@ -320,14 +362,39 @@ export class World {
   /* ---- hesap yardımcıları ---- */
   accountById(id) { return this.sql.exec("SELECT * FROM accounts WHERE id=?", id).toArray()[0]; }
 
+  tagName(name, orgName) {
+    const tag = Array.from(String(orgName || "")).slice(0, 3).join("").toUpperCase();
+    return tag ? `[${tag}] ${name}` : name;
+  }
+
+  displayName(accountId, name) {
+    const row = this.sql.exec(`SELECT o.name FROM organization_members m JOIN organizations o ON o.id=m.organization_id
+      WHERE m.account_id=? ORDER BY m.joined_at LIMIT 1`, accountId).toArray()[0];
+    return row ? this.tagName(name, row.name) : name;
+  }
+
   organizationsFor(acc) {
-    return this.sql.exec(`SELECT o.id,o.name,o.avatar,o.title,o.description,o.hidden,o.open_join,o.created_at,m.role
+    return this.sql.exec(`SELECT o.id,o.name,o.avatar,o.title,o.description,o.hidden,o.open_join,o.created_at,m.role,
+      (SELECT COUNT(*) FROM organization_members x WHERE x.organization_id=o.id) AS member_count
       FROM organization_members m JOIN organizations o ON o.id=m.organization_id
       WHERE m.account_id=? ORDER BY o.created_at DESC`, acc.id).toArray();
   }
 
+  organizationDashboard(acc) {
+    const invitations = this.sql.exec(`SELECT i.id AS invitation_id,o.id AS organization_id,o.name,o.avatar,o.title,a.name AS inviter_name
+      FROM organization_invitations i JOIN organizations o ON o.id=i.organization_id
+      JOIN accounts a ON a.id=i.inviter_id WHERE i.invitee_id=? AND i.status='pending' ORDER BY i.created_at DESC`, acc.id).toArray();
+    const member = this.sql.exec("SELECT organization_id FROM organization_members WHERE account_id=? LIMIT 1", acc.id).toArray()[0];
+    const available = member ? [] : this.sql.exec(`SELECT o.id,o.name,o.avatar,o.title,o.description,
+      (SELECT COUNT(*) FROM organization_members x WHERE x.organization_id=o.id) AS member_count
+      FROM organizations o WHERE o.hidden=0 AND o.open_join=1 ORDER BY o.created_at DESC LIMIT 100`).toArray();
+    return { organizations: this.organizationsFor(acc), invitations, available };
+  }
+
   createOrganization(acc, body) {
     if (Number(acc.total) < 200) return json({ error: "Örgüt kurmak için en az 200 piksel atmış olmalısın." }, 403);
+    if (this.sql.exec("SELECT 1 FROM organization_members WHERE account_id=? LIMIT 1", acc.id).toArray().length)
+      return json({ error: "Bir örgüte zaten üyesin. Yeni örgüte geçmeden önce mevcut örgütten ayrıl." }, 409);
     const name = String(body.name ?? "").trim();
     if (!/^[A-Za-z0-9_.-]{3,32}$/.test(name)) return json({ error: "Örgüt adı 3-32 karakter olmalı; harf, rakam, nokta, tire ve alt çizgi kullanılabilir." }, 400);
     const title = String(body.title ?? "").trim().slice(0, 80);
@@ -344,8 +411,83 @@ export class World {
         body.hidden ? 1 : 0, body.openJoin ? 1 : 0, now).toArray()[0].id;
     } catch { return json({ error: "Bu örgüt adı kullanılıyor." }, 409); }
     this.sql.exec("INSERT INTO organization_members (organization_id,account_id,role,joined_at) VALUES (?,?,?,?)", id, acc.id, "owner", now);
+    this.pushOrganizationTag(acc.id);
     return json({ organization: this.sql.exec(`SELECT id,name,avatar,title,description,hidden,open_join,created_at,'owner' AS role
       FROM organizations WHERE id=?`, id).toArray()[0] }, 201);
+  }
+
+  inviteOrganizationMember(acc, body) {
+    const orgId = Number(body.organizationId);
+    const org = this.sql.exec(`SELECT o.id,o.name FROM organizations o JOIN organization_members m ON m.organization_id=o.id
+      WHERE o.id=? AND m.account_id=?`, orgId, acc.id).toArray()[0];
+    if (!org) return json({ error: "Bu örgüte davet gönderme yetkin yok." }, 403);
+    const name = String(body.username ?? "").normalize("NFC").trim();
+    const target = name ? this.sql.exec("SELECT id,name FROM accounts WHERE name_key=?", skeleton(name)).toArray()[0] : null;
+    if (!target) return json({ error: "Bu kullanıcı bulunamadı." }, 404);
+    if (target.id === acc.id) return json({ error: "Kendine davet gönderemezsin." }, 400);
+    if (this.sql.exec("SELECT 1 FROM organization_members WHERE organization_id=? AND account_id=?", orgId, target.id).toArray().length)
+      return json({ error: "Bu kullanıcı zaten örgüt üyesi." }, 409);
+    if (this.sql.exec("SELECT 1 FROM organization_members WHERE account_id=? LIMIT 1", target.id).toArray().length)
+      return json({ error: "Bu kullanıcı başka bir örgütün üyesi." }, 409);
+    const now = Date.now();
+    this.sql.exec(`INSERT INTO organization_invitations (organization_id,inviter_id,invitee_id,status,created_at)
+      VALUES (?,?,?,'pending',?) ON CONFLICT(organization_id,invitee_id) DO UPDATE SET
+      inviter_id=excluded.inviter_id,status='pending',created_at=excluded.created_at`, orgId, acc.id, target.id, now);
+    this.sendToAccounts([target.id], { type: "org-invite", name: org.name });
+    return json({ ok: true });
+  }
+
+  respondOrganizationInvite(acc, body, accept) {
+    const inviteId = Number(body.invitationId);
+    const invite = this.sql.exec(`SELECT id,organization_id FROM organization_invitations
+      WHERE id=? AND invitee_id=? AND status='pending'`, inviteId, acc.id).toArray()[0];
+    if (!invite) return json({ error: "Davet bulunamadı veya artık geçerli değil." }, 404);
+    if (accept && this.sql.exec("SELECT 1 FROM organization_members WHERE account_id=? LIMIT 1", acc.id).toArray().length)
+      return json({ error: "Zaten bir örgütün üyesisin. Önce mevcut örgütten ayrıl." }, 409);
+    const now = Date.now();
+    if (accept) this.sql.exec("INSERT INTO organization_members (organization_id,account_id,role,joined_at) VALUES (?,?,?,?)", invite.organization_id, acc.id, "member", now);
+    this.sql.exec("UPDATE organization_invitations SET status=? WHERE id=?", accept ? "accepted" : "declined", invite.id);
+    if (accept) this.pushOrganizationTag(acc.id);
+    return json({ ok: true });
+  }
+
+  joinOrganization(acc, body) {
+    const orgId = Number(body.organizationId);
+    const org = this.sql.exec("SELECT id,name FROM organizations WHERE id=? AND hidden=0 AND open_join=1", orgId).toArray()[0];
+    if (!org) return json({ error: "Bu örgüt davetsiz katılıma açık değil." }, 403);
+    if (this.sql.exec("SELECT 1 FROM organization_members WHERE account_id=? LIMIT 1", acc.id).toArray().length)
+      return json({ error: "Bir örgüte zaten üyesin. Önce mevcut örgütten ayrıl." }, 409);
+    this.sql.exec("INSERT INTO organization_members (organization_id,account_id,role,joined_at) VALUES (?,?,?,?)", org.id, acc.id, "member", Date.now());
+    this.pushOrganizationTag(acc.id);
+    return json({ ok: true });
+  }
+
+  leaveOrganization(acc, body) {
+    const orgId = Number(body.organizationId);
+    const member = this.sql.exec("SELECT role FROM organization_members WHERE organization_id=? AND account_id=?", orgId, acc.id).toArray()[0];
+    if (!member) return json({ error: "Bu örgütün üyesi değilsin." }, 404);
+    if (member.role === "owner") return json({ error: "Kurucu örgütten ayrılamaz; örgütü silebilir." }, 403);
+    this.sql.exec("DELETE FROM organization_members WHERE organization_id=? AND account_id=?", orgId, acc.id);
+    this.pushOrganizationTag(acc.id);
+    return json({ ok: true });
+  }
+
+  deleteOrganization(acc, body) {
+    const orgId = Number(body.organizationId);
+    const org = this.sql.exec("SELECT id FROM organizations WHERE id=? AND owner_id=?", orgId, acc.id).toArray()[0];
+    if (!org) return json({ error: "Örgüt bulunamadı veya yalnızca kurucusu silebilir." }, 403);
+    const members = this.sql.exec("SELECT account_id FROM organization_members WHERE organization_id=?", orgId).toArray().map(x => x.account_id);
+    this.sql.exec("DELETE FROM organization_invitations WHERE organization_id=?", orgId);
+    this.sql.exec("DELETE FROM organization_members WHERE organization_id=?", orgId);
+    this.sql.exec("DELETE FROM organizations WHERE id=?", orgId);
+    for (const id of members) this.pushOrganizationTag(id);
+    return json({ ok: true });
+  }
+
+  pushOrganizationTag(accountId) {
+    const account = this.accountById(accountId);
+    if (!account) return;
+    this.sendToAccounts([accountId], { type: "org-tag", displayName: this.displayName(accountId, account.name) });
   }
 
   profile(acc) {
@@ -354,7 +496,7 @@ export class World {
     const rankTotal = 1 + this.sql.exec("SELECT COUNT(*) c FROM accounts WHERE total>?", acc.total).toArray()[0].c;
     const rankToday = 1 + this.sql.exec("SELECT COUNT(*) c FROM accounts WHERE day=? AND day_n>?", today, todayN).toArray()[0].c;
     return {
-      id: acc.id, name: acc.name, avatar: acc.avatar || "",
+      id: acc.id, name: acc.name, displayName: this.displayName(acc.id, acc.name), avatar: acc.avatar || "",
       total: acc.total, today: todayN, rankTotal, rankToday,
       renameIn: Math.max(0, (acc.renamed_at || 0) + NAME_CHANGE_COOLDOWN - Date.now())
     };
@@ -490,19 +632,20 @@ export class World {
         return;
       }
       if (att.pixelAllowed === false) { att.pixelAllowed = true; ws.serializeAttachment(att); }
-      const username = acc.name;
+      const username = this.displayName(acc.id, acc.name);
       const now = Date.now();
       // Aynı piksel zaten bu renkteyse hak harcama; sadece göndericiye onay (ack) yolla
       const prev = this.sql.exec("SELECT color FROM pixels WHERE x=? AND y=?", x, y).toArray()[0];
       if (prev && prev.color === color) {
-        try { ws.send(JSON.stringify({ type: "pixel", pixel: { x, y, color, user: username, at: now } })); } catch { /* closed socket */ }
+        try { ws.send(JSON.stringify({ type: "pixel", pixel: { x, y, color, user: username, fromId: acc.id, at: now } })); } catch { /* closed socket */ }
         return;
       }
 
       // Piksel hakkı sunucuda tutulur: yeniden bağlanarak veya tarayıcı verisiyle doldurulamaz
       const pool = Math.min(POOL_MAX, acc.pool + Math.max(0, now - acc.pool_at) / 1000);
-      if (pool < POOL_COST) return;
-      this.sql.exec("UPDATE accounts SET pool=?, pool_at=? WHERE id=?", pool - POOL_COST, now, acc.id);
+      const cost = pixelCostAt(now);
+      if (pool < cost) return;
+      this.sql.exec("UPDATE accounts SET pool=?, pool_at=? WHERE id=?", pool - cost, now, acc.id);
       const today = dayKey(now);
       if (acc.day === today) this.sql.exec("UPDATE accounts SET total=total+1, day_n=day_n+1 WHERE id=?", acc.id);
       else this.sql.exec("UPDATE accounts SET total=total+1, day=?, day_n=1 WHERE id=?", today, acc.id);
@@ -514,7 +657,7 @@ export class World {
       if (!prev || prev.color !== color) {
         this.sql.exec("INSERT INTO color_stats (color,n) VALUES (?,1) ON CONFLICT(color) DO UPDATE SET n=n+1", color);
       }
-      this.broadcast({ type: "pixel", pixel: { x, y, color, user: username, at: now } });
+      this.broadcast({ type: "pixel", pixel: { x, y, color, user: username, fromId: acc.id, at: now } });
       return;
     }
 
@@ -579,22 +722,22 @@ export class World {
       }
     }
     const burst = this.sql.exec("SELECT started_at,last_at,message_count FROM chat_bursts WHERE account_id=?", acc.id).toArray()[0];
-    const count = burst && now - burst.last_at <= CHAT_SPAM_WINDOW ? burst.message_count + 1 : 1;
+    const count = burst && now - burst.started_at <= CHAT_SPAM_WINDOW ? burst.message_count + 1 : 1;
     const startedAt = count === 1 ? now : burst.started_at;
     this.sql.exec(`INSERT INTO chat_bursts (account_id,started_at,last_at,message_count) VALUES (?,?,?,?)
       ON CONFLICT(account_id) DO UPDATE SET started_at=excluded.started_at,last_at=excluded.last_at,message_count=excluded.message_count`, acc.id, startedAt, now, count);
     if (count >= CHAT_SPAM_COUNT) {
       this.sql.exec("DELETE FROM chat_bursts WHERE account_id=?", acc.id);
       this.sql.exec("INSERT INTO chat_mutes (account_id,muted_until) VALUES (?,?) ON CONFLICT(account_id) DO UPDATE SET muted_until=excluded.muted_until", acc.id, now + CHAT_MUTE_MS);
-      this.announceChatMute(acc.name, mode === "public" ? channel : "tr", now);
-      try { ws.send(JSON.stringify({ type: "chat-error", error: "Art arda 5 mesaj gönderdiğin için 5 dakika susturuldun." })); } catch { /* kapalı soket */ }
+      this.announceChatMute(this.displayName(acc.id, acc.name), mode === "public" ? channel : "tr", now);
+      try { ws.send(JSON.stringify({ type: "chat-error", error: "10 saniyede 10 mesaj gönderdiğin için 5 dakika susturuldun." })); } catch { /* kapalı soket */ }
       return;
     }
     const reply = typeof raw.reply === "string" ? raw.reply.slice(0, 240) : "";
     const msg = {
       id: randHex(8), mode, channel,
-      user: acc.name, fromId: acc.id,
-      to: target ? target.name : "", toId: target ? target.id : 0,
+      user: this.displayName(acc.id, acc.name), fromId: acc.id,
+      to: target ? this.displayName(target.id, target.name) : "", toId: target ? target.id : 0,
       avatar: acc.avatar && acc.avatar.length <= DM_AVATAR_CHARS ? acc.avatar : "",
       time: clock(now), at: now, text, image, reply
     };
@@ -616,12 +759,24 @@ export class World {
   announceChatMute(username, channel, now) {
     const msg = { id: randHex(8), mode: "public", channel: ALLOWED_CHANNELS.has(channel) ? channel : "tr",
       user: "Sistem", fromId: 0, to: "", toId: 0, avatar: "", time: clock(now), at: now,
-      text: username + " adlı kullanıcı art arda 5 mesaj gönderdiği için 5 dakika susturuldu.", image: "", reply: "", system: true };
+      text: username + " adlı kullanıcı 10 saniyede 10 mesaj gönderdiği için 5 dakika susturuldu.", image: "", reply: "", system: true };
     this.sql.exec("INSERT INTO chat (id,mode,channel,sender,recipient,payload,created_at,sender_id,recipient_id) VALUES (?,?,?,?,?,?,?,?,?)",
       msg.id, "public", msg.channel, "Sistem", "", JSON.stringify(msg), now, 0, 0);
     this.sql.exec(`DELETE FROM chat WHERE mode='public' AND channel=? AND rowid NOT IN (
       SELECT rowid FROM chat WHERE mode='public' AND channel=? ORDER BY created_at DESC,rowid DESC LIMIT 70)`, msg.channel, msg.channel);
     this.broadcast({ type: "chat", message: msg }, true);
+  }
+
+  announceSystemToAllChannels(text, now) {
+    for (const channel of ALLOWED_CHANNELS) {
+      const msg = { id: randHex(8), mode: "public", channel, user: "Sistem", fromId: 0, to: "", toId: 0,
+        avatar: "", time: clock(now), at: now, text, image: "", reply: "", system: true };
+      this.sql.exec("INSERT INTO chat (id,mode,channel,sender,recipient,payload,created_at,sender_id,recipient_id) VALUES (?,?,?,?,?,?,?,?,?)",
+        msg.id, "public", channel, "Sistem", "", JSON.stringify(msg), now, 0, 0);
+      this.sql.exec(`DELETE FROM chat WHERE mode='public' AND channel=? AND rowid NOT IN (
+        SELECT rowid FROM chat WHERE mode='public' AND channel=? ORDER BY created_at DESC,rowid DESC LIMIT 70)`, channel, channel);
+      this.broadcast({ type: "chat", message: msg }, true);
+    }
   }
 
   ipPixelAllowed(ws, att) {
@@ -673,7 +828,7 @@ export class World {
         const m = safeParse(r.payload) || {};
         e = {
           id: peerId,
-          name: p ? p.name : (m.user || "Kullanıcı"),
+          name: p ? this.displayName(p.id, p.name) : (m.user || "Kullanıcı"),
           avatar: p && p.avatar && p.avatar.length <= DM_AVATAR_CHARS ? p.avatar : "",
           last: m.text || (m.image ? "Resim" : ""), at: r.created_at, unread: 0
         };
