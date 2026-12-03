@@ -148,6 +148,7 @@ body.menuopen #menubtn{box-shadow:0 0 6px rgba(0,0,0,.6);z-index:8}
 .ch-colon{color:#777}
 .ch-body{font-size:15px;line-height:1.35;color:#555;white-space:pre-wrap;word-break:break-word}
 .ch-body a{color:#5d83b4;text-decoration:underline}
+.ch-body a.ch-location{font-weight:600;text-decoration-style:dotted!important;cursor:pointer}
 .ch-time{font-size:11px;color:#999;text-align:right;white-space:nowrap;padding-top:5px}
 .ch-image{display:block;max-width:min(210px,65vw);max-height:180px;margin-top:5px;border:1px solid #ddd;border-radius:3px;object-fit:contain}
 .ch-system{padding:5px 0 5px 43px;color:#617bb0;font-size:14px}
@@ -840,12 +841,24 @@ try{
  const $=id=>document.getElementById(id);
  const root=$('chatwin'); if(!root||root.dataset.enhanced)return; root.dataset.enhanced='1';
  const list=$('chMessages'), input=$('chatinput'), file=$('chFile'), context=$('chContext'), pop=$('chChannelPop');
+ const W=6144,H=5400;
  const accountKey='pixtr:acc:v1', sessionKey='pixtr:ses:v1', tokenKey='pixtr:tok:v1';
  let channel='tr', mode='public', dmPeer=null, reply=null, selected=null;
  const messages=[], seen=new Set(), convs=new Map(), loaded=new Set();
  let seq=0; // ayni milisaniyede gelen mesajlarda sira korunsun
 
  const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ function renderText(value){
+  const s=String(value||''),re=/(^|[^A-Za-z0-9_])(-?\d+)_(-?\d+)(?![A-Za-z0-9_])/g;
+  let html='',last=0,m;
+  while((m=re.exec(s))){
+   const x=Number(m[2]),y=Number(m[3]),px=x+(W>>1),py=y+(H>>1);
+   if(px<0||px>=W||py<0||py>=H)continue;
+   html+=esc(s.slice(last,m.index))+esc(m[1])+'<a href="#" class="ch-location" data-x="'+px+'" data-y="'+py+'" title="Haritada konumu aç">'+esc(m[2]+'_'+m[3])+'</a>';
+   last=re.lastIndex;
+  }
+  return html+esc(s.slice(last));
+ }
  const isImg=s=>typeof s==='string'&&/^data:image\//.test(s);
  const now=()=>new Date().toLocaleTimeString('tr-TR',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
  const say=(t,ms)=>{window.pixSay&&window.pixSay(t,ms)};
@@ -970,8 +983,19 @@ try{
    const row=document.createElement('div');row.className='ch-message';row.dataset.mid=String(m.id);
    const av=isImg(m.avatar)?'<img src="'+esc(m.avatar)+'" alt="">':esc((String(m.user||'?').trim()[0]||'?').toUpperCase());
    const im=isImg(m.image)?'<img class="ch-image" src="'+esc(m.image)+'" alt="Gönderilen resim" loading="lazy">':'';
-   row.innerHTML='<div class="ch-avatar">'+av+'</div><div class="ch-message-main"><div class="ch-userline"><span class="ch-uchip"><img class="ch-flag" src="'+flag+'" alt=""><span class="ch-username" style="color:'+ncol(m.user)+'">'+esc(m.user)+'</span></span><span class="ch-colon">:</span></div><div class="ch-body">'+(m.reply?'<small class="ch-replyref">↪ '+esc(m.reply)+'</small>':'')+(m.text?'<span class="ch-text">'+esc(m.text)+'</span>':'')+im+'</div></div><div class="ch-time">'+esc(m.time||now())+'</div>';
-   row.addEventListener('click',e=>{e.stopPropagation();selected=m;openContext(row)});
+   row.innerHTML='<div class="ch-avatar">'+av+'</div><div class="ch-message-main"><div class="ch-userline"><span class="ch-uchip"><img class="ch-flag" src="'+flag+'" alt=""><span class="ch-username" style="color:'+ncol(m.user)+'">'+esc(m.user)+'</span></span><span class="ch-colon">:</span></div><div class="ch-body">'+(m.reply?'<small class="ch-replyref">↪ '+esc(m.reply)+'</small>':'')+(m.text?'<span class="ch-text">'+renderText(m.text)+'</span>':'')+im+'</div></div><div class="ch-time">'+esc(m.time||now())+'</div>';
+   row.addEventListener('click',e=>{
+    const loc=e.target.closest&&e.target.closest('.ch-location');
+    if(loc){
+     e.preventDefault();e.stopPropagation();
+     const x=Number(loc.dataset.x),y=Number(loc.dataset.y),cw=$('chatwin');
+     cw.classList.remove('open');cw.setAttribute('aria-hidden','true');
+     if(window.pixGoto)window.pixGoto(x,y);
+     say('Konuma gidildi: '+(x-(W>>1))+'_'+(y-(H>>1)),1600);
+     return;
+    }
+    e.stopPropagation();selected=m;openContext(row);
+   });
    // resim sonradan yüklenirse satır yüksekliği değişir: en alttaysak altta kal
    row.querySelectorAll('img.ch-image').forEach(img=>{if(!img.complete)img.addEventListener('load',()=>{if(list.scrollHeight-list.scrollTop-list.clientHeight<160)list.scrollTop=list.scrollHeight},{once:true})});
    list.append(row);
@@ -1173,13 +1197,13 @@ try{
  document.addEventListener('keydown',e=>{if(e.key.toLowerCase()==='t'&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!/input|textarea|select/i.test(document.activeElement.tagName)){S.on=!S.on;save();on.checked=S.on;redraw();say('Overlay '+(S.on?'açık':'kapalı'),1200)}});
  /* ekleme formu */
  const form=$('tplForm'),file=$('tplFile'),pick=$('tplPick'),nameI=$('tplName'),xy=$('tplXY'),dim=$('tplDim'),saveB=$('tplSave'),linkA=$('tplLinkA');
- let cand=null;
+ let cand=null,editingId=null;
  function renderLink(){
   linkA.innerHTML='';const a=document.createElement('a');
   a.textContent=form.classList.contains('open')?'Şablon Eklemekten Vazgeç':'Şablon Ekle';
   a.addEventListener('click',()=>{form.classList.contains('open')?closeForm():openForm()});linkA.append(a);
  }
- function resetForm(){cand=null;file.classList.remove('has');file.style.backgroundImage='';nameI.value='';xy.value='';dim.textContent='N/A';saveB.disabled=true;pick.value=''}
+ function resetForm(){cand=null;editingId=null;file.classList.remove('has');file.style.backgroundImage='';nameI.value='';xy.value='';dim.textContent='N/A';saveB.disabled=true;saveB.textContent='Kaydet';pick.value=''}
  function openForm(){resetForm();form.classList.add('open');renderLink()}
  function closeForm(){form.classList.remove('open');resetForm();renderLink()}
  file.addEventListener('click',()=>pick.click());
@@ -1194,7 +1218,7 @@ try{
    const c=document.createElement('canvas');c.width=w;c.height=h;c.getContext('2d').drawImage(im,0,0);
    const src=c.toDataURL('image/png');
    if(src.length>1500000){say('Resim çok büyük, daha küçük bir dosya seç',3000);return}
-   cand={src,w,h};dim.textContent=w+'x'+h;file.classList.add('has');file.style.backgroundImage='url('+src+')';saveB.disabled=false;
+   cand={src,w,h};dim.textContent=w+'x'+h;file.classList.add('has');file.style.backgroundImage='url('+src+')';saveB.disabled=false;saveB.textContent=editingId?'Düzenle':'Kaydet';
    if(!nameI.value)nameI.value=f.name.replace(/\.[^.]+$/,'').slice(0,40);
   };
   im.onerror=()=>{URL.revokeObjectURL(url);say('Resim açılamadı',2500)};
@@ -1210,6 +1234,15 @@ try{
  saveB.addEventListener('click',()=>{
   if(!cand)return say('Önce bir resim seç',2000);
   const c=parseXY(xy.value);if(!c)return say('Kordinatlar geçersiz. Örnek: 120_-80',3000);
+  if(c[0]<-(W>>1)||c[0]>=W-(W>>1)||c[1]<-(H>>1)||c[1]>=H-(H>>1))return say('Koordinatlar harita dışında',2500);
+  if(editingId){
+   const t=S.list.find(x=>x.id===editingId);if(!t)return say('Şablon bulunamadı',2000);
+   const before={...t},wasOn=S.on;
+   Object.assign(t,{name:(nameI.value.trim()||'Şablon').slice(0,40),x:c[0]+(W>>1),y:c[1]+(H>>1),w:cand.w,h:cand.h,src:cand.src});
+   S.on=true;
+   if(!save()){Object.assign(t,before);S.on=wasOn;return}
+   rt.delete(t.id);sync();closeForm();renderList();redraw();say('Şablon güncellendi',1800);return;
+  }
   const t={id:'t'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),name:(nameI.value.trim()||'Şablon').slice(0,40),x:c[0]+(W>>1),y:c[1]+(H>>1),w:cand.w,h:cand.h,src:cand.src,vis:true};
   S.list.push(t);S.on=true;
   if(!save()){S.list.pop();return}
@@ -1217,6 +1250,12 @@ try{
  });
  /* liste */
  const list=$('tplList');
+ function editTemplate(t){
+  editingId=t.id;cand={src:t.src,w:t.w,h:t.h};
+  nameI.value=t.name||'';xy.value=(t.x-(W>>1))+'_'+(t.y-(H>>1));dim.textContent=t.w+'x'+t.h;
+  file.classList.add('has');file.style.backgroundImage='url('+t.src+')';saveB.disabled=false;saveB.textContent='Düzenle';
+  form.classList.add('open');renderLink();xy.focus();
+ }
  function renderList(){
   list.innerHTML='';
   if(S.list.length){const h=document.createElement('div');h.className='tpl-links';const ex=document.createElement('a');ex.textContent='Şablonları dışa aktar';ex.addEventListener('click',exportAll);h.append(ex);list.append(h)}
@@ -1228,8 +1267,9 @@ try{
    const lab=document.createElement('label');lab.className='tpl-chk';lab.style.position='relative';lab.style.top='0';const cb=document.createElement('input');cb.type='checkbox';cb.checked=t.vis!==false;const sp=document.createElement('span');lab.append(cb,sp);
    cb.addEventListener('change',()=>{t.vis=cb.checked;save();redraw()});
    const go=document.createElement('a');go.textContent='Git';go.addEventListener('click',()=>{win.classList.remove('open');win.setAttribute('aria-hidden','true');window.pixGoto&&window.pixGoto(t.x+(t.w>>1),t.y+(t.h>>1))});
+   const edit=document.createElement('a');edit.textContent='Düzenle';edit.addEventListener('click',()=>editTemplate(t));
    const del=document.createElement('a');del.textContent='Sil';del.addEventListener('click',()=>{S.list=S.list.filter(x=>x!==t);rt.delete(t.id);save();renderList();redraw()});
-   act.append(lab,go,del);it.append(th,inf,act);list.append(it);
+   act.append(lab,go,edit,del);it.append(th,inf,act);list.append(it);
   });
  }
  /* içe / dışa aktar */
