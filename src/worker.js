@@ -63,6 +63,12 @@ export class World {
     for (const col of ["sender_id", "recipient_id"]) {
       try { this.sql.exec(`ALTER TABLE chat ADD COLUMN ${col} INTEGER NOT NULL DEFAULT 0`); } catch { /* sütun zaten var */ }
     }
+    this.sql.exec(`DELETE FROM chat
+      WHERE mode='public' AND rowid NOT IN (
+        SELECT keep.rowid FROM chat AS keep
+        WHERE keep.mode='public' AND keep.channel=chat.channel
+        ORDER BY keep.created_at DESC, keep.rowid DESC LIMIT 70
+      )`);
     this.sql.exec("CREATE INDEX IF NOT EXISTS chat_dm ON chat(mode, sender_id, recipient_id)");
     this.sql.exec(`CREATE TABLE IF NOT EXISTS dm_read (
       account_id INTEGER NOT NULL, peer_id INTEGER NOT NULL,
@@ -521,7 +527,14 @@ export class World {
     this.sql.exec(
       "INSERT INTO chat (id,mode,channel,sender,recipient,payload,created_at,sender_id,recipient_id) VALUES (?,?,?,?,?,?,?,?,?)",
       msg.id, mode, channel, acc.name, msg.to, JSON.stringify(msg), now, acc.id, msg.toId);
-    if (mode === "public") this.broadcast({ type: "chat", message: msg }, true);
+    if (mode === "public") {
+      this.sql.exec(`DELETE FROM chat
+        WHERE mode='public' AND channel=? AND rowid NOT IN (
+          SELECT rowid FROM chat WHERE mode='public' AND channel=?
+          ORDER BY created_at DESC, rowid DESC LIMIT 70
+        )`, channel, channel);
+      this.broadcast({ type: "chat", message: msg }, true);
+    }
     else this.sendToAccounts([acc.id, msg.toId], { type: "chat", message: msg });
   }
 
