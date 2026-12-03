@@ -114,7 +114,7 @@ body.menuopen #menubtn{box-shadow:0 0 6px rgba(0,0,0,.6);z-index:8}
 .grid-toggle span{display:block;width:48px;height:48px;border-radius:5px;background:#ddd;position:relative}
 .grid-toggle input:checked+span{background:#087cf0}
 .grid-toggle input:checked+span:after{content:"✓";position:absolute;inset:0;color:white;font-size:44px;font-weight:700;line-height:46px;text-align:center}
-.setting-row{position:relative;margin:0 6%;padding:18px 54px 18px 0;border-top:1px solid #ddd;color:#666}.setting-row .grid-setting-title{font-size:16px;line-height:1.4;margin:0 0 5px}.setting-row .grid-setting-desc{font-size:15px;line-height:1.4;color:#777}.setting-row .grid-toggle{width:30px;height:30px;top:18px}.setting-row .grid-toggle span{width:30px;height:30px}.setting-row .grid-toggle input:checked+span:after{font-size:28px;line-height:30px}.clear-chat-btn{border:1px solid #777;background:#eee;padding:8px 12px;font:500 14px Montserrat,system-ui,sans-serif;color:#222;cursor:pointer}
+.help-copy{max-width:700px;margin:0 auto;padding:26px 7% 48px;box-sizing:border-box;text-align:center;font-size:clamp(17px,4.1vw,24px);line-height:1.36;color:#5c5c5c;white-space:pre-wrap}.setting-row{position:relative;margin:0 6%;padding:18px 54px 18px 0;border-top:1px solid #ddd;color:#666}.setting-row .grid-setting-title{font-size:16px;line-height:1.4;margin:0 0 5px}.setting-row .grid-setting-desc{font-size:15px;line-height:1.4;color:#777}.setting-row .grid-toggle{width:30px;height:30px;top:18px}.setting-row .grid-toggle span{width:30px;height:30px}.setting-row .grid-toggle input:checked+span:after{font-size:28px;line-height:30px}.clear-chat-btn{border:1px solid #777;background:#eee;padding:8px 12px;font:500 14px Montserrat,system-ui,sans-serif;color:#222;cursor:pointer}
 :root[data-theme="dark"] #menu,:root[data-theme="dark"] #panel,:root[data-theme="dark"] .stats-win,:root[data-theme="dark"] .chatwin,:root[data-theme="dark"] #chatwin{background:#172437!important;color:#e5e9f2!important}
 :root[data-theme="dark"] .stats-title,:root[data-theme="dark"] .ch-title,:root[data-theme="dark"] .ch-messages,:root[data-theme="dark"] #chatwin .ch-messages{background:#101b2a!important;color:#e5e9f2!important}
 :root[data-theme="dark"] .ch-message,:root[data-theme="dark"] #chatwin .ch-body,:root[data-theme="dark"] #chatwin .ch-username{color:#e5e9f2!important}
@@ -343,6 +343,11 @@ body.menuopen #menubtn{box-shadow:0 0 6px rgba(0,0,0,.6);z-index:8}
  <div class="setting-row"><div class="grid-setting-title">Tüm Sohbet Geçmişini Temizle</div><div class="grid-setting-desc">Bu cihazdaki sohbet görünümünü temizler; sunucudaki DM'ler ve diğer kullanıcıların geçmişi silinmez.</div><button class="clear-chat-btn" id="clearChatHistory">Geçmişi Temizle</button></div>
 </div>
 
+<div id="helpWin" class="stats-win" aria-hidden="true">
+ <div class="stats-head"><div class="stats-title">Yardım</div><button class="stats-window" id="helpWindow" aria-label="Pencere">▣</button><button class="stats-close" id="helpClose" aria-label="Kapat">X</button></div>
+ <div class="help-copy">Diğer oyuncularla beraber büyük bir Dünya haritasında renkli pikseller atın! Ana tuvalimiz devasa bir dünya haritası, istediğiniz yere piksel atabilirsiniz ancak piksel atarken tuvalin bekleme süresini beklemeniz gerekir. Ekranın sol üstündeki "Tuval Seçimi" menüsünden tuvallerin bekleme sürelerine ve gereksinimlerine göz atabilirsiniz. Bazı tuvallerde piksellerin önceden dokunulmuş olup olmamasına göre farklı bekleme süreleri tanımlıdır. Örneğin 4s/7s dokunulmamış piksellere 4 saniye, dokunulmuşlara ise 7 saniye demektir. Tuvale uzaktan bakarken görüntünün güncellenmesi zaman alabilir. Küresel görünüm ise günde en az bir kere güncellenir. İyi eğlenceler!</div>
+</div>
+
 <div id="tplWin" class="stats-win" aria-hidden="true">
  <div class="stats-head"><div class="stats-title">Şablonlar</div><button class="stats-close" id="tplClose" aria-label="Kapat">X</button></div>
  <div class="tpl-body">
@@ -465,7 +470,7 @@ function upd(x,y){
     lv[k][y*lw[k]+x]=v;
   }
 }
-let liveSocket=null,liveSocketTok="",liveRetry=1000,liveConnected=false,liveBeat=0,liveLast=Date.now(),flushT=0;
+let liveSocket=null,liveSocketTok="",liveRetry=1000,liveConnected=false,liveBeat=0,liveLast=Date.now(),flushT=0,pixelNetworkBlocked=false;
 let activityMarks=[];
 const liveOut=new Map(); // sunucudan onay (ack) gelmemiş piksellerim
 function flushOut(){clearTimeout(flushT);let n=0,rest=false;const now=Date.now();for(const p of liveOut.values()){if(now-p.t<8000)continue;if(n>=15){rest=true;break}if(!liveSend(p))return;p.t=now;n++}if(rest)flushT=setTimeout(flushOut,3200)}
@@ -494,6 +499,7 @@ function connectLive(){
       if(Array.isArray(m.dms))window.dispatchEvent(new CustomEvent("pixel-chat-dms",{detail:m.dms}));
     }else if(m.type==="online"){setOnline(m.count)}else if(m.type==="pixel"){const q=m.pixel;if(q){applyLivePixel(q.x,q.y,q.color);if(localStorage.getItem("pixtr:showActivity")==="1"&&String(q.user||"").toLowerCase()!==liveUsername().toLowerCase()){activityMarks.push({x:q.x,y:q.y,at:Date.now()});if(activityMarks.length>100)activityMarks.shift();req();setTimeout(req,2250)}const o=liveOut.get(q.x+","+q.y);if(o&&o.color===q.color)liveOut.delete(q.x+","+q.y)}}
     else if(m.type==="chat"&&m.message)window.dispatchEvent(new CustomEvent("pixel-chat-message",{detail:m.message}));
+    else if(m.type==="ip-limit"){pixelNetworkBlocked=!m.allowed;if(pixelNetworkBlocked){liveOut.clear();say(m.message||"Bu ağdan başka bir cihaz piksel atıyor.",3500)}}
     else if(m.type==="chat-error"&&m.error)say(m.error,2400);
   });
   ws.addEventListener("close",()=>{if(liveSocket!==ws)return;liveConnected=false;clearInterval(liveBeat);setTimeout(connectLive,liveRetry);liveRetry=Math.min(15000,Math.round(liveRetry*1.7))});
@@ -503,6 +509,7 @@ function place(x,y,c,fromServer=false){if(!fromServer&&localStorage.getItem("pix
 function save(){try{localStorage.setItem(KEY,JSON.stringify([...placed]))}catch(e){}}
 function restore(){try{const a=JSON.parse(localStorage.getItem(KEY)||"[]");if(a.length)mapRev++;for(const [i,c] of a){if(!COLORS[c]||i<0||i>=W*H)continue;placed.set(i,c);lv[0][i]=3+c;upd(i%W,Math.floor(i/W))}}catch(e){}}
 function canPlace(){
+  if(pixelNetworkBlocked){say("Bu ağdan başka bir cihaz piksel atıyor. Aynı ağda tek cihaz piksel koyabilir.",3000);return false}
   if(scale<MIN_PLACE){say("Piksel koymak için yakınlaştır");return false}
   if(!me){say("Piksel koymak için giriş yap");openUser();return false}
   const pl=curPool();if(pl<COST){say("Süre doldu, "+Math.ceil(COST-pl)+" sn bekle");return false}
@@ -584,6 +591,10 @@ cog:S("M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 
 help:'<svg viewBox="0 0 24 24"><text x="12" y="19" text-anchor="middle" font-size="20" font-weight="700" font-family="Montserrat,sans-serif">?</text></svg>'
 };
 const msg=(m,ms)=>()=>{closeMenu();say(m,ms)};
+const helpWin=$("helpWin");
+const openHelp=()=>{closeMenu();helpWin.classList.add("open");helpWin.classList.remove("windowed");helpWin.setAttribute("aria-hidden","false")};
+$("helpClose").addEventListener("click",()=>{helpWin.classList.remove("open");helpWin.setAttribute("aria-hidden","true")});
+$("helpWindow").addEventListener("click",()=>helpWin.classList.toggle("windowed"));
 const MENU=[
 ["canvas","Tuval Seçimi",msg("Şimdilik tek tuval var")],
 ["globe","Küresel Görünüm",msg("Küresel görünüm yakında")],
@@ -596,7 +607,7 @@ const MENU=[
 ["stat","İstatistikler",()=>{closeMenu();openStats("today")}],
 "-",
 ["cog","Ayarlar",()=>{closeMenu();openSettings()}],
-["help","Yardım",msg("Haritaya dokunup piksel koy. Her piksel 4 sn tutar, süre saniyede 1 sn dolar.",4500)]
+["help","Yardım",openHelp]
 ];
 MENU.forEach(it=>{
   if(it==="-"){const s=document.createElement("div");s.className="sep";menu.appendChild(s);return}
@@ -1003,6 +1014,7 @@ try{
   const top=list.scrollTop;
   list.innerHTML='';
   for(const m of shown()){
+   if(m.system){const notice=document.createElement('div');notice.className='ch-system';notice.textContent='Sistem: '+String(m.text||'');list.append(notice);continue}
    const row=document.createElement('div');row.className='ch-message';row.dataset.mid=String(m.id);
    const av=isImg(m.avatar)?'<img src="'+esc(m.avatar)+'" alt="">':esc((String(m.user||'?').trim()[0]||'?').toUpperCase());
    const im=isImg(m.image)?'<img class="ch-image" src="'+esc(m.image)+'" alt="Gönderilen resim" loading="lazy">':'';
