@@ -15,18 +15,6 @@ const CHAT_SPAM_COUNT = 10;
 const CHAT_SPAM_WINDOW = 10_000;
 const CHAT_MUTE_MS = 5 * 60_000;
 const DM_AVATAR_CHARS = 8_000;  // DM listesinde/mesajlarda taşınan en büyük profil resmi
-const MEDAL_TIERS = [
-  { key: "bronze", name: "Bronze", threshold: 500 },
-  { key: "silver", name: "Silver", threshold: 1000 },
-  { key: "gold", name: "Gold", threshold: 2000 },
-  { key: "diamond", name: "Diamond", threshold: 3000 },
-  { key: "obsidian", name: "Obsidian", threshold: 4000 }
-];
-
-function medalFor(total) {
-  const n = Number(total) || 0;
-  return [...MEDAL_TIERS].reverse().find(tier => n >= tier.threshold)?.key || null;
-}
 
 /* ---- hesap kuralları ---- */
 const PBKDF2_ITER = 100_000;
@@ -92,7 +80,6 @@ export class World {
     this.lastChat = new WeakMap();
     this.pixelSnapshot = null;
     this.pixelSnapshotIndex = null;
-    this.medalCache = new Map();
     this.sql.exec(`CREATE TABLE IF NOT EXISTS pixels (
       x INTEGER NOT NULL, y INTEGER NOT NULL, color INTEGER NOT NULL,
       username TEXT NOT NULL, updated_at INTEGER NOT NULL,
@@ -210,7 +197,6 @@ export class World {
     if (path === "/api/health") return Response.json({ ok: true, service: "pixelmap-world" });
     if (path === "/api/online") return Response.json({ online: this.onlineCount() });
     if (path === "/api/stats" && request.method === "GET") return this.statsResponse();
-    if (path === "/api/medals" && request.method === "GET") return this.medalsResponse();
     if (path === "/api/snapshot" && request.method === "GET") return Response.json(this.snapshot(null));
     if (path.startsWith("/api/")) {
       try { return await this.account(request, path); }
@@ -239,18 +225,6 @@ export class World {
     players.sort((a, b) => b.total - a.total);
     const colors = this.sql.exec("SELECT color,n FROM color_stats ORDER BY n DESC").toArray().map(r => ({ color: r.color, n: r.n }));
     return json({ players: players.slice(0, 500), colors });
-  }
-
-  medalsResponse() {
-    const accounts = this.sql.exec(`SELECT a.id,a.name,a.total FROM accounts a WHERE a.total>=? ORDER BY a.total DESC,a.name COLLATE NOCASE`, MEDAL_TIERS[0].threshold).toArray()
-      .map(account => ({ ...account, displayName: this.displayName(account.id, account.name) }));
-    const medals = MEDAL_TIERS.map(tier => ({
-      key: tier.key, name: tier.name, threshold: tier.threshold,
-      owners: accounts.filter(account => account.total >= tier.threshold).map(account => ({
-        name: account.displayName, total: account.total, medal: tier.key
-      }))
-    }));
-    return json({ medals });
   }
 
   async account(request, path) {
@@ -547,7 +521,7 @@ export class World {
     const rankToday = 1 + this.sql.exec("SELECT COUNT(*) c FROM accounts WHERE day=? AND day_n>?", today, todayN).toArray()[0].c;
     return {
       id: acc.id, name: acc.name, displayName: this.displayName(acc.id, acc.name), avatar: acc.avatar || "",
-      total: acc.total, medal: medalFor(acc.total), today: todayN, rankTotal, rankToday,
+      total: acc.total, today: todayN, rankTotal, rankToday,
       renameIn: Math.max(0, (acc.renamed_at || 0) + NAME_CHANGE_COOLDOWN - Date.now())
     };
   }
@@ -627,19 +601,8 @@ export class World {
       "SELECT payload,mode,sender_id,recipient_id FROM chat ORDER BY created_at DESC LIMIT 400").toArray();
     const messages = rows.reverse()
       .filter(r => r.mode === "public" || (acc && (r.sender_id === acc.id || r.recipient_id === acc.id)))
-      .map(r => this.messageWithMedal(safeParse(r.payload))).filter(Boolean);
+      .map(r => safeParse(r.payload)).filter(Boolean);
     return { pixels, messages, dms: acc ? this.dmList(acc) : [] };
-  }
-
-  messageWithMedal(message) {
-    if (!message) return message;
-    const senderId = Number(message.fromId) || 0;
-    if (!senderId) return { ...message, medal: null };
-    if (this.medalCache.has(senderId)) return { ...message, medal: this.medalCache.get(senderId) };
-    const sender = this.accountById(senderId);
-    const medal = sender ? medalFor(sender.total) : null;
-    this.medalCache.set(senderId, medal);
-    return { ...message, medal };
   }
 
   // Mesajlar soket başına sırayla işlenir (auth beklerken sonraki mesajlar araya girmesin)
@@ -714,7 +677,6 @@ export class World {
       const today = dayKey(now);
       if (acc.day === today) this.sql.exec("UPDATE accounts SET total=total+1, day_n=day_n+1 WHERE id=?", acc.id);
       else this.sql.exec("UPDATE accounts SET total=total+1, day=?, day_n=1 WHERE id=?", today, acc.id);
-      this.medalCache.delete(acc.id);
       this.sql.exec(
         `INSERT INTO pixels (x,y,color,username,updated_at) VALUES (?,?,?,?,?)
          ON CONFLICT(x,y) DO UPDATE SET color=excluded.color, username=excluded.username, updated_at=excluded.updated_at`,
@@ -813,7 +775,6 @@ export class World {
     const msg = {
       id: randHex(8), mode, channel,
       user: this.displayName(acc.id, acc.name), fromId: acc.id,
-      medal: medalFor(acc.total),
       to: target ? this.displayName(target.id, target.name) : "", toId: target ? target.id : 0,
       avatar: acc.avatar && acc.avatar.length <= DM_AVATAR_CHARS ? acc.avatar : "",
       time: clock(now), at: now, text, image, reply
@@ -835,7 +796,7 @@ export class World {
 
   announceChatMute(username, channel, now) {
     const msg = { id: randHex(8), mode: "public", channel: ALLOWED_CHANNELS.has(channel) ? channel : "tr",
-      user: "Sistem", fromId: 0, medal: null, to: "", toId: 0, avatar: "", time: clock(now), at: now,
+      user: "Sistem", fromId: 0, to: "", toId: 0, avatar: "", time: clock(now), at: now,
       text: username + " adlı kullanıcı 10 saniyede 10 mesaj gönderdiği için 5 dakika susturuldu.", image: "", reply: "", system: true };
     this.sql.exec("INSERT INTO chat (id,mode,channel,sender,recipient,payload,created_at,sender_id,recipient_id) VALUES (?,?,?,?,?,?,?,?,?)",
       msg.id, "public", msg.channel, "Sistem", "", JSON.stringify(msg), now, 0, 0);
@@ -847,7 +808,7 @@ export class World {
   announceSystemToAllChannels(text, now) {
     for (const channel of ALLOWED_CHANNELS) {
       const msg = { id: randHex(8), mode: "public", channel, user: "Sistem", fromId: 0, to: "", toId: 0,
-        medal: null, avatar: "", time: clock(now), at: now, text, image: "", reply: "", system: true };
+        avatar: "", time: clock(now), at: now, text, image: "", reply: "", system: true };
       this.sql.exec("INSERT INTO chat (id,mode,channel,sender,recipient,payload,created_at,sender_id,recipient_id) VALUES (?,?,?,?,?,?,?,?,?)",
         msg.id, "public", channel, "Sistem", "", JSON.stringify(msg), now, 0, 0);
       this.sql.exec(`DELETE FROM chat WHERE mode='public' AND channel=? AND rowid NOT IN (
@@ -921,7 +882,7 @@ export class World {
       `SELECT payload FROM chat WHERE mode='dm'
        AND ((sender_id=? AND recipient_id=?) OR (sender_id=? AND recipient_id=?))
        ORDER BY created_at DESC LIMIT 120`, acc.id, peerId, peerId, acc.id).toArray();
-    return rows.reverse().map(r => this.messageWithMedal(safeParse(r.payload))).filter(Boolean);
+    return rows.reverse().map(r => safeParse(r.payload)).filter(Boolean);
   }
 
   dmMarkRead(acc, peerId) {
