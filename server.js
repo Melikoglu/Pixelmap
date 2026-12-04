@@ -1,16 +1,16 @@
-// Pixelmap — Cloudflare'siz, ücretsiz barındırılabilen Node.js sürümü.
-// worker.js'teki World mantığının birebir aynısı; index.html'de değişiklik gerekmez.
+// Pixelmap — Cloudflare'siz Node.js sürümü (Northflank / Render / VM).
+// DATABASE_URL (Postgres) varsa pikseller ve sohbet kalıcı olur; yoksa sadece bellekte tutulur.
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
-import Database from "better-sqlite3";
+import pg from "pg";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 8080;
-const DB_PATH = process.env.DB_PATH || path.join(__dirname, "data", "world.db");
+const W = 6144, H = 5400;
 
 const MAX_CHAT_TEXT = 2000;
 const MAX_IMAGE_CHARS = 420_000;
@@ -21,36 +21,80 @@ const POOL_COST = 3;
 const ONLINE_TTL = 90_000;
 const ALLOWED_CHANNELS = new Set(["tr", "en", "int", "art"]);
 
-fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
-const db = new Database(DB_PATH);
-db.pragma("journal_mode = WAL");
-db.exec(`CREATE TABLE IF NOT EXISTS pixels (
-  x INTEGER NOT NULL, y INTEGER NOT NULL, color INTEGER NOT NULL,
-  username TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (x, y));
-CREATE TABLE IF NOT EXISTS chat (
-  id TEXT PRIMARY KEY, mode TEXT NOT NULL, channel TEXT NOT NULL,
-  sender TEXT NOT NULL, recipient TEXT NOT NULL, payload TEXT NOT NULL, created_at INTEGER NOT NULL);
-CREATE INDEX IF NOT EXISTS chat_created ON chat(created_at);`);
+// ---------- Depolama: bellek + Postgres ----------
+const pixels = new Map();      // y*W+x -> color
+let chatLog = [];              // son 500 mesaj: {id,mode,sender,recipient,payload,created_at}
+const pending = new Map();     // henüz DB'ye yazılmamış pikseller
+let pool = null;
 
-const qAllPixels = db.prepare("SELECT x,y,color FROM pixels");
-const qChat = db.prepare("SELECT payload,sender,recipient,mode FROM chat ORDER BY created_at DESC LIMIT 150");
-const qPixel = db.prepare("SELECT color FROM pixels WHERE x=? AND y=?");
-const qUpsert = db.prepare(`INSERT INTO pixels (x,y,color,username,updated_at) VALUES (?,?,?,?,?)
-  ON CONFLICT(x,y) DO UPDATE SET color=excluded.color, username=excluded.username, updated_at=excluded.updated_at`);
-const qInsChat = db.prepare("INSERT OR REPLACE INTO chat (id,mode,channel,sender,recipient,payload,created_at) VALUES (?,?,?,?,?,?,?)");
-const qTrim = db.prepare("DELETE FROM chat WHERE id IN (SELECT id FROM chat ORDER BY created_at DESC LIMIT -1 OFFSET 500)");
+async function connectDb() {
+  const url = process.env.DATABASE_URL;
+  if (!url) { console.log("DATABASE_URL yok: veriler sadece bellekte (kalıcı değil)."); return; }
+  const tries = process.env.DATABASE_SSL === "true" ? [true, false] : [false, true];
+  let lastErr;
+  for (const ssl of tries) {
+    const p = new pg.Pool({ connectionString: url, max: 5, ssl: ssl ? { rejectUnauthorized: false } : undefined });
+    try { await p.query("SELECT 1"); pool = p; console.log("Postgres bağlandı (ssl=" + ssl + ")"); break; }
+    catch (e) { lastErr = e; try { await p.end(); } catch {} }
+  }
+  if (!pool) { console.error("Postgres'e bağlanılamadı, bellek modunda devam:", lastErr?.message); return; }
+  pool.on("error", e => console.error("pg hata:", e.message));
+  await pool.query(`CREATE TABLE IF NOT EXISTS pixels (
+    x INTEGER NOT NULL, y INTEGER NOT NULL, color INTEGER NOT NULL,
+    username TEXT NOT NULL, updated_at BIGINT NOT NULL, PRIMARY KEY (x, y))`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS chat (
+    id TEXT PRIMARY KEY, mode TEXT NOT NULL, channel TEXT NOT NULL,
+    sender TEXT NOT NULL, recipient TEXT NOT NULL, payload TEXT NOT NULL, created_at BIGINT NOT NULL)`);
+  await pool.query("CREATE INDEX IF NOT EXISTS chat_created ON chat(created_at)");
+  const px = await pool.query("SELECT x,y,color FROM pixels");
+  for (const r of px.rows) pixels.set(r.y * W + r.x, r.color);
+  const ch = await pool.query("SELECT id,mode,sender,recipient,payload,created_at FROM chat ORDER BY created_at DESC LIMIT 500");
+  chatLog = ch.rows.reverse().map(r => ({ ...r, created_at: Number(r.created_at) }));
+  console.log(`Yüklendi: ${px.rows.length} piksel, ${chatLog.length} mesaj`);
+}
 
+async function flushPixels() {
+  if (!pool || pending.size === 0) return;
+  const rows = [...pending.values()];
+  pending.clear();
+  try {
+    for (let i = 0; i < rows.length; i += 2000) {
+      const part = rows.slice(i, i + 2000);
+      await pool.query(
+        `INSERT INTO pixels (x,y,color,username,updated_at)
+         SELECT * FROM unnest($1::int[],$2::int[],$3::int[],$4::text[],$5::bigint[])
+         ON CONFLICT (x,y) DO UPDATE SET color=EXCLUDED.color, username=EXCLUDED.username, updated_at=EXCLUDED.updated_at`,
+        [part.map(r => r.x), part.map(r => r.y), part.map(r => r.color), part.map(r => r.username), part.map(r => r.at)]);
+    }
+  } catch (e) {
+    console.error("Piksel yazma hatası:", e.message);
+    for (const r of rows) if (!pending.has(r.y * W + r.x)) pending.set(r.y * W + r.x, r); // tekrar dene
+  }
+}
+setInterval(flushPixels, 2000);
+
+function saveChat(m) {
+  chatLog.push(m);
+  if (chatLog.length > 500) chatLog = chatLog.slice(-500);
+  if (!pool) return;
+  pool.query("INSERT INTO chat (id,mode,channel,sender,recipient,payload,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (id) DO UPDATE SET payload=EXCLUDED.payload",
+    [m.id, m.mode, m.channel, m.sender, m.recipient, m.payload, m.created_at]).catch(e => console.error("Sohbet yazma hatası:", e.message));
+  if (Math.random() < 0.02) pool.query("DELETE FROM chat WHERE id IN (SELECT id FROM chat ORDER BY created_at DESC OFFSET 500)").catch(() => {});
+}
+
+// ---------- Oyun mantığı ----------
 const clients = new Map(); // ws -> { username, pool, poolAt, lastSeen }
 
 function cleanName(v) {
   return String(v || "Misafir").replace(/[<>\u0000-\u001f]/g, "").trim().slice(0, 32) || "Misafir";
 }
 function snapshot(username) {
-  const pixels = qAllPixels.all().map(r => [r.x, r.y, r.color]);
-  const messages = qChat.all().reverse()
+  const px = [];
+  for (const [k, c] of pixels) px.push([k % W, Math.floor(k / W), c]);
+  const messages = chatLog.slice(-150)
     .filter(r => r.mode === "public" || r.sender === username || r.recipient === username)
     .map(r => JSON.parse(r.payload));
-  return { pixels, messages };
+  return { pixels: px, messages };
 }
 function onlineCount(exclude) {
   const now = Date.now();
@@ -68,24 +112,28 @@ const broadcastOnline = exclude => broadcast({ type: "online", count: onlineCoun
 
 const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css",
   ".png": "image/png", ".jpg": "image/jpeg", ".svg": "image/svg+xml", ".ico": "image/x-icon", ".json": "application/json" };
+const publicDir = path.join(__dirname, "public");
+const gzCache = new Map();
 
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, "http://x");
   const json = o => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(o)); };
-  if (url.pathname === "/api/health") return json({ ok: true, service: "pixelmap-world" });
+  if (url.pathname === "/api/health") return json({ ok: true, service: "pixelmap-world", db: !!pool });
   if (url.pathname === "/api/online") return json({ online: onlineCount() });
   if (url.pathname === "/api/snapshot") return json(snapshot(cleanName(url.searchParams.get("user"))));
   let rel = decodeURIComponent(url.pathname);
   if (rel === "/") rel = "/index.html";
-  const file = path.join(__dirname, "public", path.normalize(rel));
-  if (!file.startsWith(path.join(__dirname, "public")) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+  const file = path.join(publicDir, path.normalize(rel));
+  if (!file.startsWith(publicDir) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
     res.writeHead(404); return res.end("Not found");
   }
   const type = MIME[path.extname(file)] || "application/octet-stream";
   const body = fs.readFileSync(file);
   if (/gzip/.test(req.headers["accept-encoding"] || "")) {
+    let gz = gzCache.get(file);
+    if (!gz || gz.len !== body.length) { gz = { len: body.length, data: zlib.gzipSync(body) }; gzCache.set(file, gz); }
     res.writeHead(200, { "content-type": type, "content-encoding": "gzip" });
-    res.end(zlib.gzipSync(body));
+    res.end(gz.data);
   } else { res.writeHead(200, { "content-type": type }); res.end(body); }
 });
 
@@ -117,17 +165,18 @@ function onMessage(ws, raw) {
   const username = cleanName(a.username);
   if (data.type === "pixel") {
     const x = Number(data.x), y = Number(data.y), color = Number(data.color);
-    if (!Number.isInteger(x) || !Number.isInteger(y) || !Number.isInteger(color) || x < 0 || x >= 6144 || y < 0 || y >= 5400 || color < 0 || color > 29) return;
+    if (!Number.isInteger(x) || !Number.isInteger(y) || !Number.isInteger(color) || x < 0 || x >= W || y < 0 || y >= H || color < 0 || color > 29) return;
     const now = Date.now();
-    const prev = qPixel.get(x, y);
-    if (prev && prev.color === color) {
+    const key = y * W + x;
+    if (pixels.get(key) === color) {
       try { ws.send(JSON.stringify({ type: "pixel", pixel: { x, y, color, user: username, at: now } })); } catch {}
       return;
     }
-    let pool = Math.min(POOL_MAX, a.pool + Math.max(0, now - a.poolAt) / 1000);
-    if (pool < POOL_COST) { a.pool = pool; a.poolAt = now; return; }
-    a.pool = pool - POOL_COST; a.poolAt = now;
-    qUpsert.run(x, y, color, username, now);
+    let p = Math.min(POOL_MAX, a.pool + Math.max(0, now - a.poolAt) / 1000);
+    if (p < POOL_COST) { a.pool = p; a.poolAt = now; return; }
+    a.pool = p - POOL_COST; a.poolAt = now;
+    pixels.set(key, color);
+    pending.set(key, { x, y, color, username, at: now });
     broadcast({ type: "pixel", pixel: { x, y, color, user: username, at: now } });
     return;
   }
@@ -146,16 +195,19 @@ function onMessage(ws, raw) {
       reply: String(m.reply || "").slice(0, 300)
     };
     if (!message.text && !message.image) return;
-    qInsChat.run(message.id, mode, channel, username, recipient, JSON.stringify(message), Date.now());
+    saveChat({ id: message.id, mode, channel, sender: username, recipient, payload: JSON.stringify(message), created_at: Date.now() });
     broadcast({ type: "chat", message }, (s, c) => mode === "public" || c.username === username || c.username === recipient);
-    qTrim.run();
   }
 }
 
-// Ölü bağlantıları temizle
 setInterval(() => {
   const now = Date.now();
   for (const [s, a] of clients) if (now - a.lastSeen > ONLINE_TTL * 2) { try { s.terminate(); } catch {} clients.delete(s); }
 }, 30_000);
 
-server.listen(PORT, () => console.log("Pixelmap http://localhost:" + PORT));
+async function shutdown() { try { await flushPixels(); } catch {} process.exit(0); }
+process.on("SIGTERM", shutdown);
+process.on("SIGINT", shutdown);
+
+await connectDb();
+server.listen(PORT, "0.0.0.0", () => console.log("Pixelmap port " + PORT));
